@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_surface">#202020</color>
+    <color name="widget_surface_subtle">#2D2D2D</color>
+    <color name="widget_border">#333333</color>
+    <color name="widget_text_primary">#F5F5F5</color>
+    <color name="widget_text_secondary">#A0A0A0</color>
+    <color name="widget_accent">#E25840</color>
+    <color name="launch_bg">#151515</color>
+</resources>
