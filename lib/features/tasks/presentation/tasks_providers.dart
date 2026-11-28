@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/constants/app_constants.dart';
+import '../../../core/services/reminder_sync_coordinator.dart';
+import '../../../core/services/scoreboard_sync_service.dart';
 import '../../../core/utils/clock_provider.dart';
 import '../../../core/utils/date_time_utils.dart';
 import '../data/category_repository.dart';
@@ -189,9 +193,15 @@ int compareTasksForDisplay(TaskItem a, TaskItem b, TaskOrgSection section) {
 
 /// Facade for mutating tasks and occurrences from UI widgets.
 class TaskActions {
-  TaskActions(this._repo);
+  TaskActions(
+    this._repo, {
+    this.onMetricsChanged,
+    this.onRemindersChanged,
+  });
 
   final TaskRepository _repo;
+  final Future<void> Function()? onMetricsChanged;
+  final Future<void> Function()? onRemindersChanged;
 
   Future<void> toggleComplete(TaskItem item) async {
     if (item.isRecurring) {
@@ -208,6 +218,9 @@ class TaskActions {
       } else {
         await _repo.completeOneOffTask(item.taskId);
       }
+    }
+    if (onMetricsChanged != null) {
+      unawaited(onMetricsChanged!());
     }
   }
 
@@ -264,11 +277,23 @@ class TaskActions {
     return _repo.stopFutureRecurrence(taskId);
   }
 
-  Future<void> deleteTask(String taskId) {
-    return _repo.deleteTask(taskId);
+  Future<void> deleteTask(String taskId) async {
+    await _repo.deleteTask(taskId);
+    if (onRemindersChanged != null) {
+      unawaited(onRemindersChanged!());
+    }
+    if (onMetricsChanged != null) {
+      unawaited(onMetricsChanged!());
+    }
   }
 }
 
 final taskActionsProvider = Provider<TaskActions>((ref) {
-  return TaskActions(ref.watch(taskRepositoryProvider));
+  return TaskActions(
+    ref.watch(taskRepositoryProvider),
+    onMetricsChanged: () =>
+        ref.read(scoreboardSyncServiceProvider).publishLocalMetricsSilently(),
+    onRemindersChanged: () =>
+        ref.read(reminderSyncCoordinatorProvider).syncNow(),
+  );
 });

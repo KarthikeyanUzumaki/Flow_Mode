@@ -1,23 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app/app.dart';
-import 'core/config/supabase_config.dart';
+import 'core/services/google_tasks_sync_service.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
-  if (SupabaseConfig.isConfigured) {
-    try {
-      await Supabase.initialize(
-        url: SupabaseConfig.url,
-        publishableKey: SupabaseConfig.anonKey,
-      );
-    } catch (e) {
-      debugPrint('Supabase initialization skipped (offline mode): $e');
-    }
-  }
+  // Schedule background sync initialization after the first frame paints so
+  // cold startup stays completely non-blocking.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(GoogleTasksWorkmanager.initializeAndSchedule());
+  });
 
   runApp(const ProviderScope(child: FlowModeApp()));
 }

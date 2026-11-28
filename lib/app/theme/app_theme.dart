@@ -1,20 +1,33 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/services/app_preferences_service.dart';
 import 'app_colors.dart';
 import 'app_tokens.dart';
 import 'app_typography.dart';
 
 /// Light and Dark Material 3 theme definitions for Flow Mode.
 abstract final class AppTheme {
-  static ThemeData get light => _buildTheme(
+  static ThemeData light([
+    AppAccentPreset accent = AppAccentPreset.terracotta,
+  ]) =>
+      _buildTheme(
         brightness: Brightness.light,
-        colors: AppColors.light,
+        colors: AppColors.forTheme(
+          brightness: Brightness.light,
+          accent: accent,
+        ),
       );
 
-  static ThemeData get dark => _buildTheme(
+  static ThemeData dark([
+    AppAccentPreset accent = AppAccentPreset.terracotta,
+  ]) =>
+      _buildTheme(
         brightness: Brightness.dark,
-        colors: AppColors.dark,
+        colors: AppColors.forTheme(
+          brightness: Brightness.dark,
+          accent: accent,
+        ),
       );
 
   static ThemeData _buildTheme({
@@ -22,6 +35,15 @@ abstract final class AppTheme {
     required AppColors colors,
   }) {
     final isDark = brightness == Brightness.dark;
+    final primaryBrightness =
+        ThemeData.estimateBrightnessForColor(colors.accent);
+    final onPrimary = primaryBrightness == Brightness.light
+        ? const Color(0xFF111111)
+        : Colors.white;
+    final readableAccentForeground =
+        primaryBrightness == Brightness.light && !isDark
+            ? colors.textPrimary
+            : colors.accent;
     final textTheme = AppTypography.buildTextTheme(
       primary: colors.textPrimary,
       secondary: colors.textSecondary,
@@ -30,9 +52,9 @@ abstract final class AppTheme {
     final colorScheme = ColorScheme(
       brightness: brightness,
       primary: colors.accent,
-      onPrimary: Colors.white,
+      onPrimary: onPrimary,
       secondary: colors.accent,
-      onSecondary: Colors.white,
+      onSecondary: onPrimary,
       error: colors.danger,
       onError: Colors.white,
       surface: colors.surface,
@@ -82,7 +104,7 @@ abstract final class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: colors.accent,
-          foregroundColor: Colors.white,
+          foregroundColor: onPrimary,
           minimumSize: const Size(0, AppSpacing.minTouchTarget),
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.xl,
@@ -93,6 +115,14 @@ abstract final class AppTheme {
           ),
           textStyle: textTheme.labelLarge,
         ),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: colors.accent,
+        foregroundColor: onPrimary,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: readableAccentForeground,
+        linearTrackColor: colors.surfaceSubtle,
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
@@ -111,7 +141,7 @@ abstract final class AppTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: colors.accent,
+          foregroundColor: readableAccentForeground,
           minimumSize: const Size(AppSpacing.minTouchTarget, AppSpacing.minTouchTarget),
           textStyle: textTheme.labelLarge,
         ),
@@ -130,14 +160,14 @@ abstract final class AppTheme {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
             size: 22,
-            color: selected ? colors.accent : colors.textSecondary,
+            color: selected ? readableAccentForeground : colors.textSecondary,
           );
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return textTheme.labelSmall?.copyWith(
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? colors.accent : colors.textSecondary,
+            color: selected ? readableAccentForeground : colors.textSecondary,
           );
         }),
       ),

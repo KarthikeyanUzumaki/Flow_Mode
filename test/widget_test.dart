@@ -49,8 +49,8 @@ void main() {
   testWidgets('navigates across all 4 tabs and Focus Mode route', (tester) async {
     await pumpApp(tester);
 
-    // Starts on Today dashboard with the actual app logo asset in the header.
-    expect(find.bySemanticsLabel('Flow Mode logo'), findsOneWidget);
+    // Starts on Today dashboard with the top-left account avatar in the header.
+    expect(find.bySemanticsLabel('Account avatar'), findsOneWidget);
     expect(find.text('FM'), findsNothing);
     expect(find.text('Daily progress'), findsOneWidget);
     expect(find.text('Tasks today'), findsOneWidget);
@@ -75,12 +75,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Contribution Heatmap'), findsOneWidget);
 
-    // Switch to Settings tab and toggle Dark & Light themes.
+    // Switch to Settings tab, open Appearance section, and toggle Dark & Light themes.
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Appearance'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('settings_tab_appearance')));
+    await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Dark theme'));
+    final darkChip = find.byKey(const ValueKey('theme_option_dark'));
+    await tester.ensureVisible(darkChip);
+    await tester.pumpAndSettle();
+    await tester.tap(darkChip);
     await tester.pumpAndSettle();
     final darkScaffold = tester.widget<Scaffold>(find.byType(Scaffold).last);
     expect(
@@ -93,7 +98,10 @@ void main() {
       AppColors.dark.background,
     );
 
-    await tester.tap(find.text('Light theme'));
+    final lightChip = find.byKey(const ValueKey('theme_option_light'));
+    await tester.ensureVisible(lightChip);
+    await tester.pumpAndSettle();
+    await tester.tap(lightChip);
     await tester.pumpAndSettle();
     final lightScaffold = tester.widget<Scaffold>(find.byType(Scaffold).last);
     expect(

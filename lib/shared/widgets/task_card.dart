@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_tokens.dart';
@@ -71,14 +74,21 @@ class TaskCard extends StatelessWidget {
           horizontal: AppSpacing.md,
           vertical: AppSpacing.md,
         ),
-        onTap: onTap,
+        onTap: () {
+          unawaited(HapticFeedback.lightImpact());
+          onToggleComplete();
+        },
+        onLongPress: onTap,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _TaskCheckbox(
               isCompleted: item.isCompleted,
               isInProgress: item.isInProgress,
-              onTap: onToggleComplete,
+              onTap: () {
+                unawaited(HapticFeedback.lightImpact());
+                onToggleComplete();
+              },
             ),
             const SizedBox(width: AppSpacing.sm),
             Expanded(
@@ -190,8 +200,24 @@ class TaskCard extends StatelessWidget {
                 ],
               ),
             ),
+            IconButton(
+              tooltip: 'Edit task',
+              onPressed: onTap,
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(
+                minWidth: 36,
+                minHeight: 36,
+              ),
+              padding: EdgeInsets.zero,
+              icon: Icon(
+                Icons.edit_outlined,
+                size: 18,
+                color: colors.textSecondary,
+              ),
+            ),
             _QuickActionMenu(
               item: item,
+              onEdit: onTap,
               onToggleComplete: onToggleComplete,
               onToggleInProgress: onToggleInProgress,
               onReschedule: onReschedule,
@@ -275,6 +301,7 @@ class _TaskCheckbox extends StatelessWidget {
 class _QuickActionMenu extends StatelessWidget {
   const _QuickActionMenu({
     required this.item,
+    required this.onEdit,
     required this.onToggleComplete,
     required this.onReschedule,
     required this.onDelete,
@@ -283,6 +310,7 @@ class _QuickActionMenu extends StatelessWidget {
   });
 
   final TaskItem item;
+  final VoidCallback onEdit;
   final VoidCallback onToggleComplete;
   final VoidCallback onReschedule;
   final Future<bool> Function() onDelete;
@@ -306,6 +334,8 @@ class _QuickActionMenu extends StatelessWidget {
       ),
       onSelected: (value) async {
         switch (value) {
+          case 'edit':
+            onEdit();
           case 'complete':
             onToggleComplete();
           case 'in_progress':
@@ -319,6 +349,10 @@ class _QuickActionMenu extends StatelessWidget {
         }
       },
       itemBuilder: (context) => [
+        const PopupMenuItem(
+          value: 'edit',
+          child: Text('View / Edit details'),
+        ),
         PopupMenuItem(
           value: 'complete',
           child: Text(item.isCompleted ? 'Reopen task' : 'Complete task'),

@@ -52,17 +52,22 @@ class ProgressRepository {
       last14Start,
     ]);
 
-    // Fetch bounded activity records for selected year and trailing window.
-    final yearActivities = await _db.activityDao.getActivityRecordsInRange(
-      yearStartKey,
-      yearEndKey,
+    // Fetch bounded activity records for selected year and trailing window,
+    // excluding orphaned or soft-deleted task completions.
+    final yearActivities = await _db.activityDao.filterActiveActivityRecords(
+      await _db.activityDao.getActivityRecordsInRange(
+        yearStartKey,
+        yearEndKey,
+      ),
     );
     final recentActivities = (selectedYear == currentYear &&
             recentStartKey.compareTo(yearStartKey) >= 0)
         ? yearActivities
-        : await _db.activityDao.getActivityRecordsInRange(
-            recentStartKey,
-            todayKey,
+        : await _db.activityDao.filterActiveActivityRecords(
+            await _db.activityDao.getActivityRecordsInRange(
+              recentStartKey,
+              todayKey,
+            ),
           );
 
     // Fetch bounded focus sessions + pauses for selected year and trailing window.
@@ -301,9 +306,11 @@ class ProgressRepository {
   /// Fetches genuine tasks & focus sessions for a single tapped calendar day.
   Future<DayActivityDetail> loadDayDetail(String dateKey) async {
     final nowUtcMs = _nowProvider().toUtc().millisecondsSinceEpoch;
-    final records = await _db.activityDao.getActivityRecordsInRange(
-      dateKey,
-      dateKey,
+    final records = await _db.activityDao.filterActiveActivityRecords(
+      await _db.activityDao.getActivityRecordsInRange(
+        dateKey,
+        dateKey,
+      ),
     );
     final bounds = DateTimeUtils.localDayBoundsUtcMs(dateKey);
     final sessions = await _db.focusDao.getNonDiscardedFocusSessionsInWindow(

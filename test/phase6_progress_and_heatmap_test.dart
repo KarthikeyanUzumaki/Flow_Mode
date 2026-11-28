@@ -204,7 +204,7 @@ void main() {
         focusGoalMinutes: 30,
       );
 
-      // 1) One-off task completed today (later deleted to prove survival!)
+      // 1) One-off task completed today (later deleted -> excluded from stats!)
       final workTaskId = await taskRepo.createOneOffTask(
         title: 'Finalize Analytics Spec',
         categoryId: 'cat_work',
@@ -212,6 +212,14 @@ void main() {
       );
       await taskRepo.completeOneOffTask(workTaskId);
       await taskRepo.deleteTask(workTaskId);
+
+      // Active Work task completed today
+      final activeWorkId = await taskRepo.createOneOffTask(
+        title: 'Ship Progress Dashboard',
+        categoryId: 'cat_work',
+        dueDate: '2026-11-27',
+      );
+      await taskRepo.completeOneOffTask(activeWorkId);
 
       // 2) Recurring daily habit started 2 days ago (Nov 25, 26, 27 + future horizon)
       // Complete Nov 25 and Nov 27, leave Nov 26 pending (missed past occurrence!).
@@ -251,7 +259,7 @@ void main() {
         weekStart: WeekStartDay.monday,
       );
 
-      // Overview: 2 completions today (workTask + nov27Occ), 3 this week (+ nov25Occ)
+      // Overview: 2 completions today (activeWorkId + nov27Occ), 3 this week (+ nov25Occ); deleted workTaskId excluded!
       expect(state.overview.todayCompletedTasks, 2);
       expect(state.overview.weekCompletedTasks, 3);
       expect(state.overview.monthCompletedTasks, 3);
@@ -263,7 +271,7 @@ void main() {
       expect(state.taskAnalytics.recurringConsistency.missedCount, 1);
       expect(state.taskAnalytics.recurringConsistency.totalEvaluated, 3);
 
-      // Category distribution preserves deleted Work task + Study occurrences!
+      // Category distribution includes active Work task + Study occurrences (excludes deleted workTaskId).
       expect(
         state.taskAnalytics.categoryDistribution.map((c) => c.name),
         containsAll(<String>['Work', 'Study']),
@@ -274,11 +282,15 @@ void main() {
       expect(state.focusAnalytics.averageSessionSeconds, 2400);
       expect(state.focusAnalytics.goalMetDaysLast30, 1);
 
-      // Day detail keeps deleted task snapshot & focus duration
+      // Day detail keeps active task & focus duration while excluding deleted task
       final detail = await progressRepo.loadDayDetail('2026-11-27');
       expect(
         detail.completedTasks.map((t) => t.title),
-        containsAll(<String>['Finalize Analytics Spec', 'Daily Reading']),
+        containsAll(<String>['Ship Progress Dashboard', 'Daily Reading']),
+      );
+      expect(
+        detail.completedTasks.map((t) => t.title),
+        isNot(contains('Finalize Analytics Spec')),
       );
       expect(detail.focusSessions.single.title, 'Deep Study Block');
       expect(detail.totalFocusSeconds, 2400);

@@ -286,8 +286,8 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Mark complete').first);
       await tester.pumpAndSettle();
 
-      // Open Task Detail Sheet -> Edit title
-      await tester.tap(find.text('Review Sprint Docs').first);
+      // Open Task Detail Sheet via edit action -> Edit title
+      await tester.tap(find.byTooltip('Edit task').first);
       await tester.pumpAndSettle();
       expect(find.text('Check API contracts'), findsWidgets);
 
@@ -301,8 +301,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Review Final Docs'), findsWidgets);
 
-      // Open Task Detail Sheet -> Reopen, Reschedule to Tomorrow, then Delete
-      await tester.tap(find.text('Review Final Docs').first);
+      // Open Task Detail Sheet via edit action -> Reopen, Reschedule to Tomorrow, then Delete
+      await tester.tap(find.byTooltip('Edit task').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Reopen'));
       await tester.pumpAndSettle();
@@ -314,14 +314,14 @@ void main() {
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
 
-      // Scroll to Tomorrow's tasks, open detail, and delete with confirmation
+      // Scroll to Tomorrow's tasks, open detail via edit action, and delete with confirmation
       await tester.scrollUntilVisible(
         find.text('Review Final Docs'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Review Final Docs').first);
+      await tester.tap(find.byTooltip('Edit task').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
@@ -401,7 +401,13 @@ void main() {
 
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Dark theme'));
+      await tester.tap(find.byKey(const ValueKey('settings_tab_appearance')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('theme_option_dark')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('theme_option_dark')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 

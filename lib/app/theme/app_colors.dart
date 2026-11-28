@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/services/app_preferences_service.dart';
+
 /// Design tokens and semantic theme color extension for Flow Mode.
 ///
 /// Terracotta is reserved for primary task/action accents, while the
@@ -91,6 +93,21 @@ class AppColors extends ThemeExtension<AppColors> {
       Color(0xFF39D353),
     ],
   );
+
+  /// Builds an [AppColors] palette with clean monochrome surfaces and the
+  /// user-selected [accent] highlight color.
+  static AppColors forTheme({
+    required Brightness brightness,
+    required AppAccentPreset accent,
+  }) {
+    final isDark = brightness == Brightness.dark;
+    final base = isDark ? dark : light;
+    final resolvedAccent = accent.accentFor(brightness);
+    return base.copyWith(
+      accent: resolvedAccent,
+      accentSoft: resolvedAccent.withValues(alpha: isDark ? 0.16 : 0.10),
+    );
+  }
 
   @override
   AppColors copyWith({

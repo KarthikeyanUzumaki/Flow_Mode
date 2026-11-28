@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "49152667415",
+    "project_id": "flow-mode",
+    "storage_bucket": "flow-mode.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:49152667415:android:052ebba1bff304b3c25152",
+        "android_client_info": {
+          "package_name": "com.flowmode.flow_mode"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCPUl6deeogI8uAmUWaeBVk1xOmEoSIvjU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

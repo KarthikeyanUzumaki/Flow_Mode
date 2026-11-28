@@ -340,7 +340,11 @@ void main() {
 
         await tester.tap(find.text('Settings'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Dark theme'));
+        await tester.tap(find.byKey(const ValueKey('settings_tab_appearance')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('theme_option_dark')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('settings_back_button')));
         await waitForText('Backup & Data');
 
         await disposeTree(tester);

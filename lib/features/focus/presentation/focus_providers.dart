@@ -6,6 +6,7 @@ import '../../../app/constants/app_constants.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/database_providers.dart';
 import '../../../core/services/focus_bridge_service.dart';
+import '../../../core/services/scoreboard_sync_service.dart';
 import '../../../core/utils/clock_provider.dart';
 import '../../../core/utils/date_time_utils.dart';
 import '../../tasks/domain/task_models.dart';
@@ -248,6 +249,9 @@ class FocusController extends AsyncNotifier<FocusUiState> {
       await repo.finishSession(
         sessionId: current.activeSessionId!,
         focusedSecondsOverride: targetSeconds,
+      );
+      unawaited(
+        ref.read(scoreboardSyncServiceProvider).publishLocalMetricsSilently(),
       );
 
       final nextPrompt = current.phase == FocusPhase.focus &&
@@ -493,6 +497,9 @@ class FocusController extends AsyncNotifier<FocusUiState> {
     await repo.finishSession(
       sessionId: current.activeSessionId!,
       focusedSecondsOverride: current.elapsedSeconds,
+    );
+    unawaited(
+      ref.read(scoreboardSyncServiceProvider).publishLocalMetricsSilently(),
     );
 
     final refreshed = await _loadAndReconcileState(

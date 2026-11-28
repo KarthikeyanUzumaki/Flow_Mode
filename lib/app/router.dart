@@ -5,6 +5,7 @@ import '../features/calendar/presentation/calendar_screen.dart';
 import '../features/calendar/presentation/timeline_screen.dart';
 import '../features/focus/presentation/focus_screen.dart';
 import '../features/progress/presentation/progress_screen.dart';
+import '../features/scoreboard/presentation/scoreboard_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import '../features/tasks/presentation/tasks_screen.dart';
 import '../features/today/presentation/today_screen.dart';
@@ -83,6 +84,11 @@ GoRouter createAppRouter({
         builder: (context, state) => FocusScreen(
           initialTaskId: state.uri.queryParameters['taskId'],
         ),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootKey,
+        path: '/scoreboard',
+        builder: (context, state) => const ScoreboardScreen(),
       ),
     ],
   );

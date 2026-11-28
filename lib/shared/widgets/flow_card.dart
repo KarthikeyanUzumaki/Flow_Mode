@@ -11,6 +11,7 @@ class FlowCard extends StatelessWidget {
     this.padding = const EdgeInsets.all(AppSpacing.lg),
     this.margin,
     this.onTap,
+    this.onLongPress,
     this.borderColor,
     this.backgroundColor,
     this.borderRadius = AppRadii.lg,
@@ -20,6 +21,7 @@ class FlowCard extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final EdgeInsetsGeometry? margin;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final Color? borderColor;
   final Color? backgroundColor;
   final double borderRadius;
@@ -40,9 +42,9 @@ class FlowCard extends StatelessWidget {
             ? null
             : const <BoxShadow>[
                 BoxShadow(
-                  color: Color(0x07000000),
-                  blurRadius: 12,
-                  offset: Offset(0, 4),
+                  color: Color(0x06000000),
+                  blurRadius: 8,
+                  offset: Offset(0, 2),
                 ),
               ],
       ),
@@ -50,6 +52,7 @@ class FlowCard extends StatelessWidget {
         type: MaterialType.transparency,
         child: InkWell(
           onTap: onTap,
+          onLongPress: onLongPress,
           borderRadius: radius,
           child: Padding(
             padding: padding,

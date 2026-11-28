@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_tokens.dart';
@@ -38,6 +41,7 @@ class DailyProgressBento extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.flowColors;
+    final onPrimary = Theme.of(context).colorScheme.onPrimary;
     final textTheme = Theme.of(context).textTheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isCompact = MediaQuery.sizeOf(context).width < 360;
@@ -68,7 +72,7 @@ class DailyProgressBento extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: textTheme.titleMedium?.copyWith(
-                            color: Colors.white,
+                            color: onPrimary,
                             fontSize: isCompact ? 15 : null,
                             fontWeight: FontWeight.w600,
                           ),
@@ -81,13 +85,13 @@ class DailyProgressBento extends StatelessWidget {
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.20),
+                            color: onPrimary.withValues(alpha: 0.16),
                             borderRadius: BorderRadius.circular(AppRadii.pill),
                           ),
                           child: Text(
                             '$totalHighPriorityOpenCount',
                             style: textTheme.labelSmall?.copyWith(
-                              color: Colors.white,
+                              color: onPrimary,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -109,7 +113,7 @@ class DailyProgressBento extends StatelessWidget {
                               'No urgent high-priority tasks.\nTap to add one.',
                               textAlign: TextAlign.center,
                               style: textTheme.bodySmall?.copyWith(
-                                color: Colors.white.withValues(alpha: 0.85),
+                                color: onPrimary.withValues(alpha: 0.85),
                               ),
                             ),
                           ),
@@ -181,10 +185,18 @@ class _HighPriorityCompactRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.flowColors;
+    final onPrimary = Theme.of(context).colorScheme.onPrimary;
     final textTheme = Theme.of(context).textTheme;
 
+    void handleToggle() {
+      unawaited(HapticFeedback.lightImpact());
+      onToggle();
+    }
+
     return InkWell(
-      onTap: onTap,
+      onTap: handleToggle,
+      onLongPress: onTap,
       borderRadius: BorderRadius.circular(AppRadii.sm),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -192,7 +204,7 @@ class _HighPriorityCompactRow extends StatelessWidget {
           children: [
             GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: onToggle,
+              onTap: handleToggle,
               child: Padding(
                 padding: const EdgeInsets.only(right: AppSpacing.sm),
                 child: Container(
@@ -200,19 +212,19 @@ class _HighPriorityCompactRow extends StatelessWidget {
                   height: 18,
                   decoration: BoxDecoration(
                     color: task.isCompleted
-                        ? Colors.white
-                        : Colors.white.withValues(alpha: 0.14),
+                        ? onPrimary
+                        : onPrimary.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(5),
                     border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.72),
+                      color: onPrimary.withValues(alpha: 0.72),
                       width: 1.2,
                     ),
                   ),
                   child: task.isCompleted
-                      ? const Icon(
+                      ? Icon(
                           Icons.check_rounded,
                           size: 13,
-                          color: AppColors.terracotta,
+                          color: colors.accent,
                         )
                       : null,
                 ),
@@ -224,11 +236,11 @@ class _HighPriorityCompactRow extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: textTheme.bodySmall?.copyWith(
-                  color: Colors.white.withValues(alpha: 0.94),
+                  color: onPrimary.withValues(alpha: 0.94),
                   fontWeight: FontWeight.w500,
                   decoration:
                       task.isCompleted ? TextDecoration.lineThrough : null,
-                  decorationColor: Colors.white,
+                  decorationColor: onPrimary,
                 ),
               ),
             ),

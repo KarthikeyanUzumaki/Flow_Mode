@@ -92,14 +92,16 @@ class DailyFocusGoalCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppSpacing.md),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadii.pill),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 7,
-              backgroundColor: colors.surfaceSubtle,
-              valueColor: AlwaysStoppedAnimation<Color>(
-                goalReached ? colors.success : colors.accent,
+          RepaintBoundary(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(AppRadii.pill),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 7,
+                backgroundColor: colors.surfaceSubtle,
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  goalReached ? colors.success : colors.accent,
+                ),
               ),
             ),
           ),

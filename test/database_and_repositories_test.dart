@@ -421,13 +421,13 @@ void main() {
       occs = await taskRepo.getOccurrenceHistory(taskId);
       expect(occs.map((o) => o.scheduledDate), ['2026-11-25', '2026-11-26']);
 
-      // Soft-delete preserves completed occurrence & activity_records, hides active task
+      // Deleting task cleans up its occurrences & task completion activity records,
+      // while deleting task linked to FocusSessions still preserves FocusSessions below.
       await taskRepo.deleteTask(taskId);
       expect(await taskRepo.getAllTaskItems(), isEmpty);
+      expect(await taskRepo.getOccurrenceHistory(taskId), isEmpty);
       final activities = await activityRepo.getAllActivityRecords();
-      expect(activities, hasLength(1));
-      expect(activities.first.relatedRecordId, nov25.id);
-      expect(activities.first.metadataJson, contains('Practice Piano'));
+      expect(activities, isEmpty);
 
       // Deleting unworked task hard-deletes cleanly
       final unworkedId = await taskRepo.createOneOffTask(

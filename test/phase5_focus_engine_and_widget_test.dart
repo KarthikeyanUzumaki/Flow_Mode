@@ -468,7 +468,7 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(taskFinder.first);
+      await tester.longPress(taskFinder.first);
       await tester.pumpAndSettle();
       expect(find.text('Focus'), findsWidgets);
       await tester.tap(find.widgetWithText(OutlinedButton, 'Focus'));

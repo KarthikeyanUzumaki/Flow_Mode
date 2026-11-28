@@ -273,6 +273,33 @@ class TaskDao extends DatabaseAccessor<AppDatabase> with _$TaskDaoMixin {
         .go();
   }
 
+  Future<int> deleteAllOccurrencesForTask(String taskId) {
+    return (delete(taskOccurrences)..where((t) => t.taskId.equals(taskId))).go();
+  }
+
+  Future<void> deleteTaskCompletionActivitiesForTask(String taskId) async {
+    final occurrences = await getOccurrencesForTask(taskId);
+    final occIds = occurrences.map((o) => o.id).toList();
+
+    await (delete(activityRecords)
+          ..where(
+            (t) =>
+                t.activityType.equals('task_completed') &
+                t.relatedRecordId.equals(taskId),
+          ))
+        .go();
+
+    if (occIds.isNotEmpty) {
+      await (delete(activityRecords)
+            ..where(
+              (t) =>
+                  t.activityType.equals('occurrence_completed') &
+                  t.relatedRecordId.isIn(occIds),
+            ))
+          .go();
+    }
+  }
+
   Future<void> insertReminder(RemindersCompanion entry) {
     return into(reminders).insert(entry);
   }
@@ -401,6 +428,15 @@ class TaskDao extends DatabaseAccessor<AppDatabase> with _$TaskDaoMixin {
       return true;
     }
 
+    final linkedSession = await (select(focusSessions)
+          ..where((t) => t.taskId.equals(taskId))
+          ..limit(1))
+        .getSingleOrNull();
+    return linkedSession != null;
+  }
+
+  /// Checks whether any [FocusSessions] row references [taskId].
+  Future<bool> hasLinkedFocusSession(String taskId) async {
     final linkedSession = await (select(focusSessions)
           ..where((t) => t.taskId.equals(taskId))
           ..limit(1))

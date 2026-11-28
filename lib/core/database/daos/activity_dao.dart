@@ -10,6 +10,46 @@ class ActivityDao extends DatabaseAccessor<AppDatabase>
     with _$ActivityDaoMixin {
   ActivityDao(super.db);
 
+  /// Excludes `task_completed` and `occurrence_completed` rows whose parent
+  /// task was soft-deleted or no longer exists, while keeping `focus_completed`.
+  Future<List<ActivityRecordRow>> filterActiveActivityRecords(
+    List<ActivityRecordRow> rows,
+  ) async {
+    final hasTaskRows = rows.any(
+      (r) =>
+          r.activityType == 'task_completed' ||
+          r.activityType == 'occurrence_completed',
+    );
+    if (!hasTaskRows) return rows;
+
+    final tasksTable = attachedDatabase.tasks;
+    final occTable = attachedDatabase.taskOccurrences;
+
+    final liveTasks = await (select(tasksTable)
+          ..where((t) => t.deletedAt.isNull()))
+        .get();
+    final liveTaskIds = <String>{for (final t in liveTasks) t.id};
+
+    final liveOccurrenceRows = await (select(occTable).join([
+      innerJoin(tasksTable, tasksTable.id.equalsExp(occTable.taskId)),
+    ])
+          ..where(tasksTable.deletedAt.isNull()))
+        .get();
+    final liveOccurrenceIds = <String>{
+      for (final row in liveOccurrenceRows) row.readTable(occTable).id,
+    };
+
+    return rows.where((r) {
+      if (r.activityType == 'task_completed') {
+        return liveTaskIds.contains(r.relatedRecordId);
+      }
+      if (r.activityType == 'occurrence_completed') {
+        return liveOccurrenceIds.contains(r.relatedRecordId);
+      }
+      return true;
+    }).toList();
+  }
+
   Stream<List<ActivityRecordRow>> watchActivityRecordsInRange(
     String startDate,
     String endDate,

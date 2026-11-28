@@ -199,6 +199,7 @@ class TaskRepository {
 
   /// Creates a recurring task definition and materializes its initial rolling window.
   Future<String> createRecurringTask({
+    String? taskId,
     required String title,
     String description = '',
     int? dueTimeMinutes,
@@ -215,7 +216,7 @@ class TaskRepository {
       estimatedMinutes: estimatedMinutes,
     );
 
-    final taskId = _uuid.v4();
+    final resolvedTaskId = taskId ?? _uuid.v4();
     final ruleId = _uuid.v4();
     final nowMs = _nowProvider().toUtc().millisecondsSinceEpoch;
     final todayKey = _localTodayKey;
@@ -232,7 +233,7 @@ class TaskRepository {
       // Insert with recurrenceRuleId = null first so bidirectional FKs stay valid.
       await _db.taskDao.insertTask(
         TasksCompanion.insert(
-          id: taskId,
+          id: resolvedTaskId,
           title: title.trim(),
           description: Value(description.trim()),
           dueDate: Value(recurrenceRule.startDate),
@@ -250,7 +251,7 @@ class TaskRepository {
       await _db.taskDao.insertRecurrenceRule(
         RecurrenceRulesCompanion.insert(
           id: ruleId,
-          taskId: taskId,
+          taskId: resolvedTaskId,
           recurrenceType: recurrenceRule.type.dbValue,
           recurrenceConfiguration: recurrenceRule.toConfigurationJson(),
           startDate: recurrenceRule.startDate,
@@ -263,7 +264,7 @@ class TaskRepository {
       );
 
       await _db.taskDao.updateTaskById(
-        taskId,
+        resolvedTaskId,
         TasksCompanion(
           recurrenceRuleId: Value(ruleId),
           status: Value(RecurringTaskLifecycle.active.dbValue),
@@ -272,7 +273,7 @@ class TaskRepository {
       );
 
       await _materializeRuleDates(
-        taskId: taskId,
+        taskId: resolvedTaskId,
         rule: recurrenceRule,
         rangeStart: recurrenceRule.startDate,
         rangeEnd: effectiveHorizonEnd,
@@ -282,7 +283,7 @@ class TaskRepository {
 
       if (reminderOffsetMinutes != null) {
         await _syncOccurrenceRemindersInWindowTx(
-          taskId: taskId,
+          taskId: resolvedTaskId,
           title: title.trim(),
           reminderOffsetMinutes: reminderOffsetMinutes,
           fromDate: DateTimeUtils.maxDateKey(todayKey, recurrenceRule.startDate),
@@ -295,7 +296,7 @@ class TaskRepository {
       }
     });
 
-    return taskId;
+    return resolvedTaskId;
   }
 
   Future<void> _materializeRuleDates({
@@ -1020,21 +1021,25 @@ class TaskRepository {
     });
   }
 
-  /// Deletes a task safely: soft-deletes when historical records exist so past
-  /// completions, focus sessions, and heatmap records are never lost.
+  /// Deletes a task and cleans up its reminders, occurrences, and task
+  /// completion activity records so deleted tasks no longer count toward
+  /// daily progress or scoreboard metrics. If a historical [FocusSession] links
+  /// to [taskId], soft-deletes the parent [Tasks] row to preserve focus logs.
   Future<void> deleteTask(String taskId) async {
     final task = await _db.taskDao.getTaskById(taskId);
     if (task == null || task.deletedAt != null) return;
 
     final nowMs = _nowProvider().toUtc().millisecondsSinceEpoch;
-    final todayKey = _localTodayKey;
     _lazilyExpandedWindows.removeWhere((k) => k.startsWith('$taskId|'));
 
     await _db.transaction(() async {
-      final hasHistory = await _db.taskDao.hasHistoricalRecordsForTask(taskId);
       await _db.taskDao.deleteAllRemindersForTask(taskId);
+      await _db.taskDao.deleteTaskCompletionActivitiesForTask(taskId);
+      await _db.taskDao.deleteAllOccurrencesForTask(taskId);
 
-      if (hasHistory) {
+      final hasLinkedSession =
+          await _db.taskDao.hasLinkedFocusSession(taskId);
+      if (hasLinkedSession) {
         if (task.recurrenceRuleId != null) {
           await _db.taskDao.updateRecurrenceRuleById(
             task.recurrenceRuleId!,
@@ -1044,19 +1049,20 @@ class TaskRepository {
             ),
           );
         }
-        await _db.taskDao.deleteFuturePendingOccurrences(
-          taskId: taskId,
-          fromDate: todayKey,
-        );
         await _db.taskDao.updateTaskById(
           taskId,
           TasksCompanion(
+            status: Value(
+              task.recurrenceRuleId != null
+                  ? RecurringTaskLifecycle.archived.dbValue
+                  : TaskStatus.archived.dbValue,
+            ),
+            completedAt: const Value(null),
             deletedAt: Value(nowMs),
             updatedAt: Value(nowMs),
           ),
         );
       } else {
-        await _db.taskDao.deleteAllPendingOccurrencesForTask(taskId);
         if (task.recurrenceRuleId != null) {
           await _db.taskDao.updateTaskById(
             taskId,
@@ -1071,6 +1077,20 @@ class TaskRepository {
         await _db.taskDao.deleteUnworkedTaskRow(taskId);
       }
     });
+  }
+
+  /// Deletes all completed non-recurring tasks and cleans up orphaned metadata
+  /// while preserving historical linked focus sessions.
+  Future<int> clearCompletedTasks() async {
+    final rows = await _db.taskDao.getActiveOneOffTasks();
+    final completedIds = rows
+        .where((r) => r.task.status == TaskStatus.completed.dbValue)
+        .map((r) => r.task.id)
+        .toList(growable: false);
+    for (final id in completedIds) {
+      await deleteTask(id);
+    }
+    return completedIds.length;
   }
 
   /// Watches all active task items (one-off + materialized occurrences) from SQLite.

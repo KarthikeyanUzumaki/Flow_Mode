@@ -558,12 +558,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Switch to Settings tab.
+      // Switch to Settings tab and open Backup & Data section.
       await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings_tab_backup')));
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
-        find.text('Backup & Data'),
+        find.text('Last backup: Not yet exported'),
         250,
         scrollable: find.byType(Scrollable).first,
       );
