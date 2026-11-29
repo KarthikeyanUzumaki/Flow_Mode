@@ -476,10 +476,14 @@ void main() {
           startDate: todayKey,
         ),
       );
+      // Materialize only the 3 interacted dates (0 pre-materialized future rows).
+      await repo.reopenOccurrence('virtual|$taskId|$todayKey');
+      await repo.reopenOccurrence('virtual|$taskId|2026-11-28');
+      await repo.reopenOccurrence('virtual|$taskId|2026-11-29');
       await coordinator.syncNow();
 
       final occs = await repo.getOccurrenceHistory(taskId);
-      expect(occs.length, 6);
+      expect(occs.length, 3);
       final todayOcc = occs.firstWhere((o) => o.scheduledDate == todayKey);
       final tomorrowOcc = occs.firstWhere((o) => o.scheduledDate == '2026-11-28');
       final todayNotifId =

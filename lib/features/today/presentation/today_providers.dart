@@ -61,22 +61,19 @@ class TodayDashboardState {
 }
 
 final todayGoalProvider = StreamProvider<DailyGoalSummary>((ref) {
-  final now = ref.watch(nowProvider)();
-  final todayKey = DateTimeUtils.toLocalDateKey(now);
+  final todayKey = ref.watch(todayDateKeyProvider);
   return ref.watch(goalRepositoryProvider).watchGoalForDate(todayKey);
 });
 
 final todayFocusSecondsProvider = StreamProvider<int>((ref) {
-  final now = ref.watch(nowProvider)();
-  final todayKey = DateTimeUtils.toLocalDateKey(now);
+  final todayKey = ref.watch(todayDateKeyProvider);
   return ref
       .watch(focusStatsRepositoryProvider)
       .watchFocusedSecondsForDate(todayKey);
 });
 
 final todayRemindersProvider = StreamProvider<List<ReminderRow>>((ref) {
-  final now = ref.watch(nowProvider)();
-  final todayKey = DateTimeUtils.toLocalDateKey(now);
+  final todayKey = ref.watch(todayDateKeyProvider);
   return ref
       .watch(appDatabaseProvider)
       .taskDao
@@ -88,6 +85,8 @@ final todayDashboardProvider = Provider<AsyncValue<TodayDashboardState>>((ref) {
   final goalAsync = ref.watch(todayGoalProvider);
   final focusAsync = ref.watch(todayFocusSecondsProvider);
   final remindersAsync = ref.watch(todayRemindersProvider);
+  final todayKey = ref.watch(todayDateKeyProvider);
+  final tomorrowKey = ref.watch(tomorrowDateKeyProvider);
   final now = ref.watch(nowProvider)();
 
   if (tasksAsync.hasError) {
@@ -98,8 +97,6 @@ final todayDashboardProvider = Provider<AsyncValue<TodayDashboardState>>((ref) {
   }
 
   final items = tasksAsync.requireValue;
-  final todayKey = DateTimeUtils.toLocalDateKey(now);
-  final tomorrowKey = DateTimeUtils.addCalendarDays(todayKey, 1);
   final todayBounds = DateTimeUtils.localDayBoundsUtcMs(todayKey);
 
   final todayList = <TaskItem>[];

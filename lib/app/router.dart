@@ -4,8 +4,8 @@ import 'package:go_router/go_router.dart';
 import '../features/calendar/presentation/calendar_screen.dart';
 import '../features/calendar/presentation/timeline_screen.dart';
 import '../features/focus/presentation/focus_screen.dart';
+import '../features/leaderboard/leaderboard_screen.dart';
 import '../features/progress/presentation/progress_screen.dart';
-import '../features/scoreboard/presentation/scoreboard_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import '../features/tasks/presentation/tasks_screen.dart';
 import '../features/today/presentation/today_screen.dart';
@@ -23,6 +23,10 @@ GoRouter createAppRouter({
     navigatorKey: rootKey,
     initialLocation: initialLocation,
     routes: [
+      GoRoute(
+        path: '/',
+        redirect: (_, _) => '/today',
+      ),
       // Splash screen – top‑level so it cannot be part of the shell back‑stack.
       GoRoute(
         path: '/splash',
@@ -88,7 +92,12 @@ GoRouter createAppRouter({
       GoRoute(
         parentNavigatorKey: rootKey,
         path: '/scoreboard',
-        builder: (context, state) => const ScoreboardScreen(),
+        builder: (context, state) => const LeaderboardScreen(),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootKey,
+        path: '/leaderboard',
+        builder: (context, state) => const LeaderboardScreen(),
       ),
     ],
   );

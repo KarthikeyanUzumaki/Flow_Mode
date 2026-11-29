@@ -115,21 +115,31 @@ final categoriesProvider = StreamProvider<List<CategoryItem>>((ref) {
 });
 
 final allTasksProvider = StreamProvider<List<TaskItem>>((ref) async* {
+  ref.watch(currentDateKeyProvider);
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
   final repo = ref.watch(taskRepositoryProvider);
-  await repo.ensureRollingHorizon();
-  yield* repo.watchAllTaskItems();
+  try {
+    await repo.ensureRollingHorizon();
+    if (disposed) return;
+    yield* repo.watchAllTaskItems();
+  } catch (e) {
+    if (disposed) return;
+    rethrow;
+  }
 });
 
 final filteredTasksProvider = Provider<AsyncValue<List<TaskItem>>>((ref) {
   final tasksAsync = ref.watch(allTasksProvider);
   final filter = ref.watch(taskFilterProvider);
-  final now = ref.watch(nowProvider)();
-  final todayKey = DateTimeUtils.toLocalDateKey(now);
+  final todayKey = ref.watch(todayDateKeyProvider);
+  final allOpenMaxKey = DateTimeUtils.addCalendarDays(todayKey, 13);
+  final upcomingMaxKey = DateTimeUtils.addCalendarDays(todayKey, 14);
 
   return tasksAsync.whenData((items) {
     final queryLower = filter.searchQuery.trim().toLowerCase();
 
-    final matches = items.where((item) {
+    var matches = items.where((item) {
       if (item.isSkipped) return false;
       if (!item.isRecurring && item.oneOffStatus == TaskStatus.archived) {
         return false;
@@ -146,6 +156,21 @@ final filteredTasksProvider = Provider<AsyncValue<List<TaskItem>>>((ref) {
         TaskOrgSection.completed => item.isCompleted,
       };
       if (!matchesSection) return false;
+
+      // Keep recurring projections bounded to the 14-day rolling horizon in
+      // list views.
+      if (filter.specificDate == null &&
+          item.isRecurring &&
+          item.dueDate != null) {
+        if (filter.section == TaskOrgSection.allOpen &&
+            item.dueDate!.compareTo(allOpenMaxKey) > 0) {
+          return false;
+        }
+        if (filter.section == TaskOrgSection.upcoming &&
+            item.dueDate!.compareTo(upcomingMaxKey) > 0) {
+          return false;
+        }
+      }
 
       if (filter.priority != null && item.priority != filter.priority) {
         return false;
@@ -165,6 +190,35 @@ final filteredTasksProvider = Provider<AsyncValue<List<TaskItem>>>((ref) {
       }
       return true;
     }).toList();
+
+    // Deduplicate recurring tasks in open list views so each recurring master
+    // task shows at most ONE next upcoming occurrence (never a multi-day log).
+    if (filter.specificDate == null &&
+        (filter.section == TaskOrgSection.allOpen ||
+            filter.section == TaskOrgSection.upcoming ||
+            filter.section == TaskOrgSection.today ||
+            filter.section == TaskOrgSection.tomorrow)) {
+      final earliestByTaskId = <String, TaskItem>{};
+      final deduped = <TaskItem>[];
+      for (final item in matches) {
+        if (!item.isRecurring) {
+          deduped.add(item);
+          continue;
+        }
+        final existing = earliestByTaskId[item.taskId];
+        if (existing == null) {
+          earliestByTaskId[item.taskId] = item;
+        } else {
+          final existingDate = existing.dueDate ?? '9999-12-31';
+          final candidateDate = item.dueDate ?? '9999-12-31';
+          if (candidateDate.compareTo(existingDate) < 0) {
+            earliestByTaskId[item.taskId] = item;
+          }
+        }
+      }
+      deduped.addAll(earliestByTaskId.values);
+      matches = deduped;
+    }
 
     matches.sort((a, b) => compareTasksForDisplay(a, b, filter.section));
     return matches;
@@ -218,6 +272,9 @@ class TaskActions {
       } else {
         await _repo.completeOneOffTask(item.taskId);
       }
+    }
+    if (onRemindersChanged != null) {
+      unawaited(onRemindersChanged!());
     }
     if (onMetricsChanged != null) {
       unawaited(onMetricsChanged!());
@@ -292,7 +349,7 @@ final taskActionsProvider = Provider<TaskActions>((ref) {
   return TaskActions(
     ref.watch(taskRepositoryProvider),
     onMetricsChanged: () =>
-        ref.read(scoreboardSyncServiceProvider).publishLocalMetricsSilently(),
+        ref.read(scoreboardSyncServiceProvider).syncStatsToAllJoinedSquads(),
     onRemindersChanged: () =>
         ref.read(reminderSyncCoordinatorProvider).syncNow(),
   );

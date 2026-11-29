@@ -41,6 +41,8 @@ class FocusController extends AsyncNotifier<FocusUiState> {
   @override
   Future<FocusUiState> build() async {
     ref.onDispose(_disposeTimers);
+    ref.watch(appDatabaseProvider);
+    ref.watch(focusEngineRepositoryProvider);
 
     final bridge = ref.watch(focusBridgeClientProvider);
     _bridgeSub?.cancel();
@@ -251,7 +253,7 @@ class FocusController extends AsyncNotifier<FocusUiState> {
         focusedSecondsOverride: targetSeconds,
       );
       unawaited(
-        ref.read(scoreboardSyncServiceProvider).publishLocalMetricsSilently(),
+        ref.read(scoreboardSyncServiceProvider).syncStatsToAllJoinedSquads(),
       );
 
       final nextPrompt = current.phase == FocusPhase.focus &&
@@ -451,6 +453,9 @@ class FocusController extends AsyncNotifier<FocusUiState> {
       sessionId: current.activeSessionId!,
       focusedSecondsOverride: current.elapsedSeconds,
     );
+    unawaited(
+      ref.read(scoreboardSyncServiceProvider).syncStatsToAllJoinedSquads(),
+    );
 
     _runningStopwatch.stop();
     _anchorElapsedSeconds = current.elapsedSeconds;
@@ -499,7 +504,7 @@ class FocusController extends AsyncNotifier<FocusUiState> {
       focusedSecondsOverride: current.elapsedSeconds,
     );
     unawaited(
-      ref.read(scoreboardSyncServiceProvider).publishLocalMetricsSilently(),
+      ref.read(scoreboardSyncServiceProvider).syncCurrentUserStats(),
     );
 
     final refreshed = await _loadAndReconcileState(

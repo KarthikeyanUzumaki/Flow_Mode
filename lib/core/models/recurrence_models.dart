@@ -87,6 +87,66 @@ class RecurrenceRuleSpec {
   final int? dayOfMonth;
   final CustomRecurrenceUnit? customUnit;
 
+  /// Returns `true` if [date] matches this recurrence rule.
+  bool matchesDate(DateTime date) =>
+      matchesDateKey(DateTimeUtils.toLocalDateKey(date));
+
+  /// Returns `true` if the local `YYYY-MM-DD` [dateKey] matches this rule.
+  bool matchesDateKey(String dateKey) {
+    if (dateKey.compareTo(startDate) < 0) return false;
+    if (endDate != null && dateKey.compareTo(endDate!) > 0) return false;
+
+    final step = interval < 1 ? 1 : interval;
+    switch (type) {
+      case RecurrenceType.daily:
+        return DateTimeUtils.calendarDaysBetween(startDate, dateKey) % step ==
+            0;
+      case RecurrenceType.weekdays:
+        final weekday = DateTimeUtils.isoWeekday(dateKey);
+        return weekday >= DateTime.monday && weekday <= DateTime.friday;
+      case RecurrenceType.weekly:
+        return _matchesWeekly(dateKey, step);
+      case RecurrenceType.monthly:
+        return _matchesMonthly(dateKey, step);
+      case RecurrenceType.custom:
+        switch (customUnit ?? CustomRecurrenceUnit.days) {
+          case CustomRecurrenceUnit.days:
+            return DateTimeUtils.calendarDaysBetween(startDate, dateKey) %
+                    step ==
+                0;
+          case CustomRecurrenceUnit.weeks:
+            return _matchesWeekly(dateKey, step);
+          case CustomRecurrenceUnit.months:
+            return _matchesMonthly(dateKey, step);
+        }
+    }
+  }
+
+  bool _matchesWeekly(String dateKey, int step) {
+    final targetWeekdays = (weekdays != null && weekdays!.isNotEmpty)
+        ? weekdays!
+        : <int>{DateTimeUtils.isoWeekday(startDate)};
+    if (!targetWeekdays.contains(DateTimeUtils.isoWeekday(dateKey))) {
+      return false;
+    }
+    final startWeek = DateTimeUtils.startOfIsoWeek(startDate);
+    final dateWeek = DateTimeUtils.startOfIsoWeek(dateKey);
+    final weekDiff = DateTimeUtils.calendarDaysBetween(startWeek, dateWeek) ~/ 7;
+    return weekDiff % step == 0;
+  }
+
+  bool _matchesMonthly(String dateKey, int step) {
+    final startDt = DateTimeUtils.parseLocalDateKey(startDate);
+    final dateDt = DateTimeUtils.parseLocalDateKey(dateKey);
+    final monthDiff =
+        (dateDt.year - startDt.year) * 12 + (dateDt.month - startDt.month);
+    if (monthDiff < 0 || monthDiff % step != 0) return false;
+    final targetDay = dayOfMonth ?? startDt.day;
+    final lastDayOfMonth = DateTime(dateDt.year, dateDt.month + 1, 0).day;
+    final clampedDay = targetDay.clamp(1, lastDayOfMonth);
+    return dateDt.day == clampedDay;
+  }
+
   String toConfigurationJson() {
     return jsonEncode(<String, dynamic>{
       'interval': interval,

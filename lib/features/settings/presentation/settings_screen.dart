@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../app/constants/app_constants.dart';
 import '../../../app/theme/app_colors.dart';
@@ -11,7 +11,6 @@ import '../../../app/theme/app_tokens.dart';
 import '../../../core/database/database_providers.dart';
 import '../../../core/services/app_preferences_service.dart';
 import '../../../core/services/google_auth_service.dart';
-import '../../../core/services/google_tasks_sync_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/reminder_sync_coordinator.dart';
 import '../../../core/services/scoreboard_sync_service.dart';
@@ -23,10 +22,10 @@ import '../../calendar/data/calendar_preferences_repository.dart';
 import '../../calendar/domain/calendar_models.dart';
 import '../../calendar/presentation/calendar_providers.dart';
 import '../../tasks/data/task_repository.dart';
+import '../../tasks/presentation/widgets/json_task_import_sheet.dart';
 import '../../today/data/goal_repository.dart';
 import 'theme_controller.dart';
 import 'widgets/backup_data_card.dart';
-import 'widgets/gemini_task_guide_sheet.dart';
 
 enum SettingsCategory {
   account('Account', Icons.person_outline_rounded),
@@ -748,6 +747,8 @@ class _BackupAndDataSectionBody extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: AppSpacing.md),
+        const _JsonTaskImportCard(),
+        const SizedBox(height: AppSpacing.md),
         const BackupDataCard(),
       ],
     );
@@ -814,7 +815,7 @@ class _AboutSectionBody extends StatelessWidget {
           Text('Architecture', style: textTheme.titleSmall),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            'All tasks, focus sessions, and analytics live locally in SQLite so Flow Mode stays instant offline. Optional Google Tasks & Squad sync runs quietly in the background.',
+            'All tasks, focus sessions, and analytics live locally in SQLite so Flow Mode stays instant offline. Squad leaderboard stats sync quietly in the background when signed in.',
             style: textTheme.bodySmall,
           ),
           const SizedBox(height: AppSpacing.md),
@@ -1170,9 +1171,6 @@ class _AccountSettingsCard extends ConsumerStatefulWidget {
 }
 
 class _AccountSettingsCardState extends ConsumerState<_AccountSettingsCard> {
-  bool _syncing = false;
-  DateTime? _lastSyncedAt;
-
   Future<void> _handleSignIn() async {
     await ref.read(googleAuthProvider.notifier).signIn();
   }
@@ -1207,37 +1205,8 @@ class _AccountSettingsCardState extends ConsumerState<_AccountSettingsCard> {
 
     if (confirmed != true || !mounted) return;
     await ref.read(googleAuthProvider.notifier).signOut();
-  }
-
-  Future<void> _handleSync() async {
-    if (_syncing) return;
-    setState(() => _syncing = true);
-    try {
-      final count = await ref
-          .read(googleTasksSyncProvider)
-          .pullFromGoogleTasks(interactive: true);
-      if (!mounted) return;
-      setState(() => _lastSyncedAt = ref.read(nowProvider)());
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Synced $count task(s) from Google Tasks')),
-      );
-    } on GoogleTasksSyncException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message)),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not sync Google Tasks right now.'),
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _syncing = false);
-      }
-    }
+    if (!mounted) return;
+    GoRouter.maybeOf(context)?.go('/');
   }
 
   @override
@@ -1246,7 +1215,6 @@ class _AccountSettingsCardState extends ConsumerState<_AccountSettingsCard> {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final authState = ref.watch(googleAuthProvider);
-    final markCompleted = ref.watch(googleTasksMarkCompletedProvider);
     final user = authState.currentUser;
 
     if (user == null) {
@@ -1279,7 +1247,7 @@ class _AccountSettingsCardState extends ConsumerState<_AccountSettingsCard> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Sign in to pull pending tasks from Google Tasks while keeping Flow Mode offline-first.',
+                              'Sign in to keep your tasks scoped to your Google account and sync your Squad Leaderboard.',
                               style: textTheme.bodySmall,
                             ),
                           ],
@@ -1319,8 +1287,6 @@ class _AccountSettingsCardState extends ConsumerState<_AccountSettingsCard> {
                 ],
               ),
             ),
-            Divider(height: 1, color: colors.divider),
-            const _GeminiGuideActionTile(),
           ],
         ),
       );
@@ -1329,11 +1295,6 @@ class _AccountSettingsCardState extends ConsumerState<_AccountSettingsCard> {
     final displayName = (user.displayName?.trim().isNotEmpty ?? false)
         ? user.displayName!.trim()
         : 'Google Account';
-    final syncStatusText = _syncing
-        ? 'Syncing with Google Tasks...'
-        : _lastSyncedAt != null
-            ? 'Last synced ${DateFormat('h:mm a').format(_lastSyncedAt!)}'
-            : 'Import tasks added manually or via Gemini';
 
     return _GroupedSettingsCard(
       padding: EdgeInsets.zero,
@@ -1379,82 +1340,6 @@ class _AccountSettingsCardState extends ConsumerState<_AccountSettingsCard> {
               ),
             ),
           Divider(height: 1, color: colors.divider),
-          InkWell(
-            onTap: (_syncing || authState.isBusy) ? null : _handleSync,
-            child: ConstrainedBox(
-              constraints:
-                  const BoxConstraints(minHeight: AppSpacing.minTouchTarget),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.sync_rounded,
-                      size: 20,
-                      color: colors.textPrimary,
-                    ),
-                    const SizedBox(width: AppSpacing.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _syncing ? 'Syncing...' : 'Sync Google Tasks Now',
-                            style: textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(syncStatusText, style: textTheme.bodySmall),
-                        ],
-                      ),
-                    ),
-                    if (_syncing)
-                      const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    else
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 20,
-                        color: colors.textSecondary,
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Divider(height: 1, color: colors.divider),
-          SwitchListTile.adaptive(
-            value: markCompleted,
-            onChanged: (value) {
-              ref
-                  .read(googleTasksMarkCompletedProvider.notifier)
-                  .setEnabled(value);
-            },
-            title: Text(
-              'Mark synced tasks completed',
-              style: textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            subtitle: Text(
-              'Clear imported items from Google Tasks after saving locally.',
-              style: textTheme.bodySmall,
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 4,
-            ),
-          ),
-          Divider(height: 1, color: colors.divider),
-          const _GeminiGuideActionTile(),
-          Divider(height: 1, color: colors.divider),
           Padding(
             padding: const EdgeInsets.all(16),
             child: SizedBox(
@@ -1479,55 +1364,59 @@ class _AccountSettingsCardState extends ConsumerState<_AccountSettingsCard> {
   }
 }
 
-class _GeminiGuideActionTile extends StatelessWidget {
-  const _GeminiGuideActionTile();
+class _JsonTaskImportCard extends StatelessWidget {
+  const _JsonTaskImportCard();
 
   @override
   Widget build(BuildContext context) {
     final colors = context.flowColors;
     final textTheme = Theme.of(context).textTheme;
 
-    return InkWell(
-      onTap: () => showGeminiTaskGuideSheet(context),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: AppSpacing.minTouchTarget),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 12,
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.auto_awesome_outlined,
-                size: 20,
-                color: colors.textPrimary,
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Gemini AI Task Logging Guide',
-                      style: textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Copy Saved Info instruction & view supported tags',
-                      style: textTheme.bodySmall,
-                    ),
-                  ],
+    return _GroupedSettingsCard(
+      padding: EdgeInsets.zero,
+      child: InkWell(
+        key: const ValueKey('settings_import_tasks_json_tile'),
+        onTap: () => showJsonTaskImportSheet(context),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: AppSpacing.minTouchTarget),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 14,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.data_object_rounded,
+                  size: 20,
+                  color: colors.accent,
                 ),
-              ),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 20,
-                color: colors.textSecondary,
-              ),
-            ],
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Import Tasks (JSON)',
+                        style: textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Offline batch import with priority, category, reminders & recurrence',
+                        style: textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 20,
+                  color: colors.textSecondary,
+                ),
+              ],
+            ),
           ),
         ),
       ),

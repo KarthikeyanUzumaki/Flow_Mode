@@ -74,6 +74,7 @@ final progressDashboardProvider =
   ref.watch(_focusSignalProvider);
   ref.watch(_goalsSignalProvider);
   ref.watch(allTasksProvider);
+  ref.watch(currentDateKeyProvider);
   final weekStart =
       ref.watch(weekStartDayProvider).value ?? WeekStartDay.monday;
 

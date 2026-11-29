@@ -10,7 +10,6 @@ import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_tokens.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/services/google_auth_service.dart';
-import '../../../core/services/google_tasks_sync_service.dart';
 import '../../../core/utils/clock_provider.dart';
 import '../../../core/utils/format_utils.dart';
 import '../../../shared/widgets/confirm_dialog.dart';
@@ -82,12 +81,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen>
       begin: const Offset(0, 0.04),
       end: Offset.zero,
     ).animate(_tasksFade);
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        unawaited(ref.read(googleTasksSyncProvider).pullFromGoogleTasks());
-      }
-    });
   }
 
   @override

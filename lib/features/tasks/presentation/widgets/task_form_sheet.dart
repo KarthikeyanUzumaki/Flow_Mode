@@ -14,6 +14,7 @@ import '../../data/task_repository.dart';
 import '../../domain/task_models.dart';
 import '../tasks_providers.dart';
 import 'category_manager_sheet.dart';
+import 'json_task_import_sheet.dart';
 
 /// Opens a unified bottom sheet to create or edit a task without page hops.
 Future<void> showTaskFormSheet(
@@ -399,6 +400,19 @@ class _TaskFormSheetState extends ConsumerState<_TaskFormSheet> {
                       style: textTheme.titleLarge,
                     ),
                   ),
+                  if (!_isEditing) ...[
+                    TextButton.icon(
+                      key: const ValueKey('task_form_import_json_button'),
+                      onPressed: () {
+                        final rootNavigator = Navigator.of(context);
+                        rootNavigator.pop();
+                        showJsonTaskImportSheet(rootNavigator.context);
+                      },
+                      icon: const Icon(Icons.data_object_rounded, size: 17),
+                      label: const Text('Import JSON'),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                  ],
                   IconButton(
                     tooltip: 'Close',
                     onPressed: () => Navigator.of(context).pop(),

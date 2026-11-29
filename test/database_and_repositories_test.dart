@@ -292,9 +292,12 @@ void main() {
         ),
       );
 
-      // Rolling horizon = 14 days => 15 occurrences (2026-11-27 .. 2026-12-11)
-      var history = await taskRepo.getOccurrenceHistory(taskId);
-      expect(history, hasLength(15));
+      // 0 pre-materialized rows in task_occurrences; virtual projection covers 14-day horizon (15 items).
+      expect(await taskRepo.getOccurrenceHistory(taskId), isEmpty);
+      var projected = (await taskRepo.getAllTaskItems())
+          .where((t) => t.taskId == taskId)
+          .toList();
+      expect(projected, hasLength(15));
 
       // Cannot complete parent recurring task directly
       await expectLater(
@@ -302,48 +305,48 @@ void main() {
         throwsStateError,
       );
 
-      final todayOcc = history.firstWhere((o) => o.scheduledDate == '2026-11-27');
-      final tomorrowOcc = history.firstWhere((o) => o.scheduledDate == '2026-11-28');
-      final thirdOcc = history.firstWhere((o) => o.scheduledDate == '2026-11-29');
+      final todayItem = projected.firstWhere((o) => o.dueDate == '2026-11-27');
+      final tomorrowItem = projected.firstWhere((o) => o.dueDate == '2026-11-28');
 
       // Completing today does NOT complete tomorrow or future occurrences
-      await taskRepo.completeOccurrence(todayOcc.id);
-      await taskRepo.skipOccurrence(tomorrowOcc.id);
+      await taskRepo.completeOccurrence(todayItem.occurrenceId!);
+      await taskRepo.skipOccurrence(tomorrowItem.occurrenceId!);
 
-      history = await taskRepo.getOccurrenceHistory(taskId);
+      final history = await taskRepo.getOccurrenceHistory(taskId);
+      expect(history, hasLength(2));
       expect(
-        history.firstWhere((o) => o.id == todayOcc.id).status,
+        history.firstWhere((o) => o.scheduledDate == '2026-11-27').status,
         'completed',
       );
       expect(
-        history.firstWhere((o) => o.id == tomorrowOcc.id).status,
+        history.firstWhere((o) => o.scheduledDate == '2026-11-28').status,
         'skipped',
       );
+
+      projected = (await taskRepo.getAllTaskItems())
+          .where((t) => t.taskId == taskId)
+          .toList();
       expect(
-        history.firstWhere((o) => o.id == thirdOcc.id).status,
-        'pending',
+        projected.firstWhere((o) => o.dueDate == '2026-11-29').isOpen,
+        isTrue,
       );
 
-      // Lazy expansion into a future leap-year month (2028-02) creates only that range
-      await taskRepo.ensureOccurrencesForRange(
+      // In-memory Calendar projection into 2028-02 creates 29 items without persisting DB rows
+      final leapProjected = (await taskRepo.getAllTaskItems(
         rangeStartDate: '2028-02-01',
         rangeEndDate: '2028-02-29',
-      );
-      // Repeating expansion is idempotent (no duplicates)
-      await taskRepo.ensureOccurrencesForRange(
-        rangeStartDate: '2028-02-01',
-        rangeEndDate: '2028-02-29',
-      );
-
-      history = await taskRepo.getOccurrenceHistory(taskId);
-      expect(history, hasLength(15 + 29));
+      ))
+          .where((t) => t.taskId == taskId && t.dueDate!.startsWith('2028-02'))
+          .toList();
+      expect(leapProjected, hasLength(29));
       expect(
-        history.where((o) => o.scheduledDate == '2028-02-29'),
+        leapProjected.where((o) => o.dueDate == '2028-02-29'),
         hasLength(1),
       );
+      expect(await taskRepo.getOccurrenceHistory(taskId), hasLength(2));
     });
 
-    test('rescheduling a materialized occurrence does not resurrect original date on rolling horizon refresh', () async {
+    test('rescheduling a materialized occurrence persists without duplicates and detects conflicts', () async {
       final taskId = await taskRepo.createRecurringTask(
         title: 'Weekly review',
         recurrenceRule: RecurrenceRuleSpec(
@@ -353,26 +356,35 @@ void main() {
         ),
       );
 
-      var history = await taskRepo.getOccurrenceHistory(taskId);
-      final dec4 = history.firstWhere((o) => o.scheduledDate == '2026-12-04');
+      final projected = await taskRepo.getAllTaskItems();
+      final dec4 = projected.firstWhere(
+        (o) => o.taskId == taskId && o.dueDate == '2026-12-04',
+      );
+      final dec11 = projected.firstWhere(
+        (o) => o.taskId == taskId && o.dueDate == '2026-12-11',
+      );
 
-      // Move Dec 4 -> Dec 5
-      await taskRepo.rescheduleOccurrence(dec4.id, newDate: '2026-12-05');
-      await taskRepo.ensureRollingHorizon();
+      // Move Dec 4 -> Dec 5 and materialize Dec 11
+      await taskRepo.rescheduleOccurrence(dec4.occurrenceId!, newDate: '2026-12-05');
+      await taskRepo.reopenOccurrence(dec11.occurrenceId!);
 
-      history = await taskRepo.getOccurrenceHistory(taskId);
+      final history = await taskRepo.getOccurrenceHistory(taskId);
       expect(history.where((o) => o.scheduledDate == '2026-12-04'), isEmpty);
       expect(history.where((o) => o.scheduledDate == '2026-12-05'), hasLength(1));
 
+      final movedOcc = history.firstWhere((o) => o.scheduledDate == '2026-12-05');
       // Moving Dec 5 onto Dec 11 (already occupied) throws OccurrenceConflictException
       await expectLater(
-        () => taskRepo.rescheduleOccurrence(dec4.id, newDate: '2026-12-11'),
+        () => taskRepo.rescheduleOccurrence(movedOcc.id, newDate: '2026-12-11'),
         throwsA(isA<OccurrenceConflictException>()),
       );
     });
 
     test('editing rule, stopping recurrence, and deleting task preserve historical completions & activity records', () async {
-      final taskId = await taskRepo.createRecurringTask(
+      var localClock = DateTime(2026, 11, 25, 10, 0);
+      final localRepo = TaskRepository(db: db, nowProvider: () => localClock);
+
+      final taskId = await localRepo.createRecurringTask(
         title: 'Practice Piano',
         dueTimeMinutes: 18 * 60,
         recurrenceRule: RecurrenceRuleSpec(
@@ -381,20 +393,25 @@ void main() {
         ),
       );
 
-      var occs = await taskRepo.getOccurrenceHistory(taskId);
-      final nov25 = occs.firstWhere((o) => o.scheduledDate == '2026-11-25');
-      final nov26 = occs.firstWhere((o) => o.scheduledDate == '2026-11-26');
+      final projected = await localRepo.getAllTaskItems();
+      final nov25 = projected.firstWhere(
+        (o) => o.taskId == taskId && o.dueDate == '2026-11-25',
+      );
+      final nov26 = projected.firstWhere(
+        (o) => o.taskId == taskId && o.dueDate == '2026-11-26',
+      );
 
-      await taskRepo.completeOccurrence(nov25.id);
-      await taskRepo.skipOccurrence(nov26.id);
+      await localRepo.completeOccurrence(nov25.occurrenceId!);
+      await localRepo.skipOccurrence(nov26.occurrenceId!);
 
-      // Edit title & default time -> propagates only to future pending occurrences
-      await taskRepo.updateTask(
+      // Advance clock to 2026-11-27, then edit title & default time -> propagates only to future pending occurrences
+      localClock = DateTime(2026, 11, 27, 10, 0);
+      await localRepo.updateTask(
         taskId: taskId,
         title: 'Practice Classical Piano',
         dueTimeMinutes: 19 * 60,
       );
-      await taskRepo.updateRecurrenceRule(
+      await localRepo.updateRecurrenceRule(
         taskId,
         RecurrenceRuleSpec(
           type: RecurrenceType.weekdays,
@@ -403,27 +420,34 @@ void main() {
         ),
       );
 
-      occs = await taskRepo.getOccurrenceHistory(taskId);
-      final keptNov25 = occs.firstWhere((o) => o.id == nov25.id);
-      final keptNov26 = occs.firstWhere((o) => o.id == nov26.id);
+      var occs = await localRepo.getOccurrenceHistory(taskId);
+      final keptNov25 = occs.firstWhere((o) => o.scheduledDate == '2026-11-25');
+      final keptNov26 = occs.firstWhere((o) => o.scheduledDate == '2026-11-26');
       expect(keptNov25.status, 'completed');
       expect(keptNov25.scheduledTime, 18 * 60);
       expect(keptNov26.status, 'skipped');
       expect(keptNov26.scheduledTime, 18 * 60);
-      // Nov 27 is Friday -> remains with updated time; Nov 28 Saturday -> removed
-      final updatedNov27 =
-          occs.firstWhere((o) => o.scheduledDate == '2026-11-27');
-      expect(updatedNov27.scheduledTime, 19 * 60);
-      expect(occs.any((o) => o.scheduledDate == '2026-11-28'), isFalse);
+      // Nov 27 is Friday -> projected with updated time; Nov 28 Saturday -> not matched
+      final updatedProjected = await localRepo.getAllTaskItems();
+      final updatedNov27 = updatedProjected.firstWhere(
+        (o) => o.taskId == taskId && o.dueDate == '2026-11-27',
+      );
+      expect(updatedNov27.dueTimeMinutes, 19 * 60);
+      expect(
+        updatedProjected.any(
+          (o) => o.taskId == taskId && o.dueDate == '2026-11-28',
+        ),
+        isFalse,
+      );
 
       // Stop future recurrence keeps Nov 25 & Nov 26, removes >= Nov 27 pending
-      await taskRepo.stopFutureRecurrence(taskId);
-      occs = await taskRepo.getOccurrenceHistory(taskId);
+      await localRepo.stopFutureRecurrence(taskId);
+      occs = await localRepo.getOccurrenceHistory(taskId);
       expect(occs.map((o) => o.scheduledDate), ['2026-11-25', '2026-11-26']);
 
       // Deleting task cleans up its occurrences & task completion activity records,
       // while deleting task linked to FocusSessions still preserves FocusSessions below.
-      await taskRepo.deleteTask(taskId);
+      await localRepo.deleteTask(taskId);
       expect(await taskRepo.getAllTaskItems(), isEmpty);
       expect(await taskRepo.getOccurrenceHistory(taskId), isEmpty);
       final activities = await activityRepo.getAllActivityRecords();
@@ -478,7 +502,11 @@ void main() {
       await pumpEventQueue();
       expect(todaySnapshots.last, isEmpty);
 
-      final overdueRecurringId = await taskRepo.createRecurringTask(
+      final overdueOneOffId = await taskRepo.createOneOffTask(
+        title: 'Overdue One-Off',
+        dueDate: '2026-11-26',
+      );
+      final recurringId = await taskRepo.createRecurringTask(
         title: 'Stretch',
         recurrenceRule: RecurrenceRuleSpec(
           type: RecurrenceType.daily,
@@ -489,8 +517,9 @@ void main() {
 
       final todayItems = await taskRepo.watchTodayTasks().first;
       final pendingItems = await taskRepo.watchPendingOverdueTasks().first;
-      expect(todayItems.map((e) => e.taskId), [overdueRecurringId]);
-      expect(todaySnapshots.last.map((e) => e.taskId), [overdueRecurringId]);
+      expect(todayItems.map((e) => e.taskId), [recurringId]);
+      expect(todaySnapshots.last.map((e) => e.taskId), [recurringId]);
+      expect(pendingItems.map((e) => e.taskId), [overdueOneOffId]);
       expect(pendingItems.map((e) => e.dueDate), ['2026-11-26']);
 
       await taskRepo.completeOccurrence(todayItems.first.occurrenceId!);
@@ -546,8 +575,9 @@ void main() {
           startDate: '2026-11-27',
         ),
       );
-      final occs1 = await taskRepo1.getOccurrenceHistory(recurringId);
-      await taskRepo1.completeOccurrence(occs1.first.id);
+      final recurringItem = (await taskRepo1.getAllTaskItems())
+          .firstWhere((t) => t.taskId == recurringId);
+      await taskRepo1.completeOccurrence(recurringItem.occurrenceId!);
       await db1.close();
 
       // Session 2: reopen database file as a cold app restart

@@ -233,11 +233,15 @@ void main() {
           startDate: '2026-11-25',
         ),
       );
-      final occs = await taskRepo.getOccurrenceHistory(habitId);
-      final nov25Occ = occs.firstWhere((o) => o.scheduledDate == '2026-11-25');
-      final nov27Occ = occs.firstWhere((o) => o.scheduledDate == '2026-11-27');
-      await pastTaskRepo.completeOccurrence(nov25Occ.id);
-      await taskRepo.completeOccurrence(nov27Occ.id);
+      final nov25Occ = (await pastTaskRepo.getAllTaskItems()).firstWhere(
+        (o) => o.taskId == habitId && o.dueDate == '2026-11-25',
+      );
+      final nov27Occ = (await taskRepo.getAllTaskItems()).firstWhere(
+        (o) => o.taskId == habitId && o.dueDate == '2026-11-27',
+      );
+      await pastTaskRepo.completeOccurrence(nov25Occ.occurrenceId!);
+      await pastTaskRepo.reopenOccurrence('virtual|$habitId|2026-11-26');
+      await taskRepo.completeOccurrence(nov27Occ.occurrenceId!);
 
       // 3) Focus session today for 40m (2400s) -> exceeds 30m goal!
       final focusSession = await focusRepo.startSession(

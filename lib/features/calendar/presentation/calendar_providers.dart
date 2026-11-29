@@ -120,12 +120,43 @@ final calendarVisibleRangeExpansionProvider = FutureProvider<void>((ref) async {
       );
 });
 
+/// Streams all task items with recurring tasks projected dynamically in memory
+/// for the currently viewed month and week without persisting rows to SQLite.
+final calendarTasksProvider = StreamProvider<List<TaskItem>>((ref) {
+  ref.watch(currentDateKeyProvider);
+  final displayedMonth = ref.watch(displayedMonthProvider);
+  final selectedDate = ref.watch(selectedCalendarDateProvider);
+  final weekStart = ref.watch(weekStartDayProvider).value ?? WeekStartDay.monday;
+
+  final monthBounds = TimelineLayoutEngine.monthGridDateBounds(
+    monthYear: displayedMonth,
+    weekStart: weekStart,
+  );
+  final weekDates = TimelineLayoutEngine.buildWeekDateKeys(
+    anchorDateKey: selectedDate,
+    weekStart: weekStart,
+  );
+
+  final rangeStart = DateTimeUtils.minDateKey(
+    monthBounds.startDateKey,
+    weekDates.first,
+  );
+  final rangeEnd = DateTimeUtils.maxDateKey(
+    monthBounds.endDateKey,
+    weekDates.last,
+  );
+
+  return ref.watch(calendarRepositoryProvider).watchCalendarItemsForRange(
+        rangeStartDate: rangeStart,
+        rangeEndDate: rangeEnd,
+      );
+});
+
 final monthGridProvider = Provider<AsyncValue<List<CalendarDaySummary>>>((ref) {
-  ref.watch(calendarVisibleRangeExpansionProvider);
-  final tasksAsync = ref.watch(allTasksProvider);
+  final tasksAsync = ref.watch(calendarTasksProvider);
   final displayedMonth = ref.watch(displayedMonthProvider);
   final weekStart = ref.watch(weekStartDayProvider).value ?? WeekStartDay.monday;
-  final todayKey = DateTimeUtils.toLocalDateKey(ref.watch(nowProvider)());
+  final todayKey = ref.watch(todayDateKeyProvider);
 
   return tasksAsync.whenData(
     (items) => TimelineLayoutEngine.buildMonthGrid(
@@ -139,8 +170,7 @@ final monthGridProvider = Provider<AsyncValue<List<CalendarDaySummary>>>((ref) {
 
 final selectedCalendarDayTasksProvider =
     Provider<AsyncValue<List<TaskItem>>>((ref) {
-  ref.watch(calendarVisibleRangeExpansionProvider);
-  final tasksAsync = ref.watch(allTasksProvider);
+  final tasksAsync = ref.watch(calendarTasksProvider);
   final selectedDate = ref.watch(selectedCalendarDateProvider);
 
   return tasksAsync.whenData((items) {
@@ -165,8 +195,7 @@ final selectedCalendarDayTasksProvider =
 
 final selectedDayTimelineProvider =
     Provider<AsyncValue<DayTimelineSchedule>>((ref) {
-  ref.watch(calendarVisibleRangeExpansionProvider);
-  final tasksAsync = ref.watch(allTasksProvider);
+  final tasksAsync = ref.watch(calendarTasksProvider);
   final selectedDate = ref.watch(selectedCalendarDateProvider);
 
   return tasksAsync.whenData((items) {
@@ -189,8 +218,7 @@ final selectedWeekDateKeysProvider = Provider<List<String>>((ref) {
 
 final selectedWeekTimelineProvider =
     Provider<AsyncValue<Map<String, DayTimelineSchedule>>>((ref) {
-  ref.watch(calendarVisibleRangeExpansionProvider);
-  final tasksAsync = ref.watch(allTasksProvider);
+  final tasksAsync = ref.watch(calendarTasksProvider);
   final weekDates = ref.watch(selectedWeekDateKeysProvider);
 
   return tasksAsync.whenData((items) {

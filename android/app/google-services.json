@@ -1,6 +1,7 @@
 {
   "project_info": {
     "project_number": "49152667415",
+    "firebase_url": "https://flow-mode-default-rtdb.firebaseio.com",
     "project_id": "flow-mode",
     "storage_bucket": "flow-mode.firebasestorage.app"
   },
@@ -12,7 +13,12 @@
           "package_name": "com.flowmode.flow_mode"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "49152667415-3g3oet7nbak3devqf5usp32oi6qn5qgv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCPUl6deeogI8uAmUWaeBVk1xOmEoSIvjU"
@@ -20,7 +26,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "49152667415-3g3oet7nbak3devqf5usp32oi6qn5qgv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

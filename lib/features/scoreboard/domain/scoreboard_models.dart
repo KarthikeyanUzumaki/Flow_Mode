@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../../core/utils/date_time_utils.dart';
 
-/// Supported ranking tabs in the 3-category Scoreboard.
+/// Supported ranking categories in the Squad Leaderboard.
 enum ScoreboardCategory {
   tasksCompleted('Tasks Completed', 'Tasks'),
   focusHours('Focus Hours', 'Focus'),
@@ -15,15 +15,6 @@ enum ScoreboardCategory {
   final String shortLabel;
 }
 
-/// Filter controlling whether all users or only members sharing a squad code appear.
-enum ScoreboardScopeFilter {
-  allUsers('All Users'),
-  friendsSquad('Friends Squad');
-
-  const ScoreboardScopeFilter(this.label);
-  final String label;
-}
-
 /// Named friend squad metadata with a unique 7-character invite code.
 @immutable
 class SquadInfo {
@@ -31,29 +22,67 @@ class SquadInfo {
     required this.code,
     required this.name,
     this.createdByUserId,
+    this.leaderUid,
+    this.memberCount = 1,
+    this.createdAtMs,
+    this.kickedMemberIds = const <String>[],
   });
 
   final String code;
   final String name;
   final String? createdByUserId;
+  final String? leaderUid;
+  final int memberCount;
+  final int? createdAtMs;
+  final List<String> kickedMemberIds;
+
+  String? get effectiveLeaderUid => leaderUid ?? createdByUserId;
+
+  bool isMemberKicked({required String memberKey, String? email}) {
+    if (kickedMemberIds.isEmpty) return false;
+    if (kickedMemberIds.contains(memberKey)) return true;
+    final normalizedEmail = email?.trim().toLowerCase();
+    if (normalizedEmail != null && normalizedEmail.isNotEmpty) {
+      return kickedMemberIds.any(
+        (id) => id.trim().toLowerCase() == normalizedEmail,
+      );
+    }
+    return false;
+  }
 
   SquadInfo copyWith({
     String? code,
     String? name,
     String? createdByUserId,
+    String? leaderUid,
+    int? memberCount,
+    int? createdAtMs,
+    List<String>? kickedMemberIds,
   }) {
     return SquadInfo(
       code: code ?? this.code,
       name: name ?? this.name,
       createdByUserId: createdByUserId ?? this.createdByUserId,
+      leaderUid: leaderUid ?? this.leaderUid,
+      memberCount: memberCount ?? this.memberCount,
+      createdAtMs: createdAtMs ?? this.createdAtMs,
+      kickedMemberIds: kickedMemberIds ?? this.kickedMemberIds,
     );
   }
 
   Map<String, dynamic> toJson() {
+    final resolvedLeader = effectiveLeaderUid;
     return <String, dynamic>{
       'code': code,
       'name': name,
-      if (createdByUserId != null) 'createdByUserId': createdByUserId,
+      if (resolvedLeader != null) ...<String, dynamic>{
+        'leaderUid': resolvedLeader,
+        'createdBy': resolvedLeader,
+        'createdByUserId': createdByUserId ?? resolvedLeader,
+      },
+      'memberCount': memberCount,
+      if (createdAtMs != null) 'createdAtMs': createdAtMs,
+      if (kickedMemberIds.isNotEmpty) 'kickedMemberIds': kickedMemberIds,
     };
   }
 
@@ -62,10 +91,23 @@ class SquadInfo {
         ScoreboardCalculator.normalizeSquadCode(json['code'] as String?) ??
             (json['code'] as String? ?? '').trim().toUpperCase();
     final name = (json['name'] as String?)?.trim() ?? '';
+    final creator =
+        (json['createdByUserId'] ?? json['createdBy']) as String?;
+    final leader =
+        (json['leaderUid'] ?? json['createdBy'] ?? json['createdByUserId'])
+            as String?;
+    final rawKicked = json['kickedMemberIds'];
+    final parsedKicked = rawKicked is List
+        ? rawKicked.map((e) => '$e'.trim()).where((e) => e.isNotEmpty).toList()
+        : const <String>[];
     return SquadInfo(
       code: code,
       name: name.isEmpty ? 'Squad $code' : name,
-      createdByUserId: json['createdByUserId'] as String?,
+      createdByUserId: creator,
+      leaderUid: leader,
+      memberCount: (json['memberCount'] as num?)?.toInt() ?? 1,
+      createdAtMs: (json['createdAtMs'] as num?)?.toInt(),
+      kickedMemberIds: List<String>.unmodifiable(parsedKicked),
     );
   }
 }
@@ -86,6 +128,7 @@ class ScoreboardEntry {
     this.squadCodes = const <String>[],
     this.activeSquadCode,
     this.activeSquadName,
+    this.role = 'member',
     required this.updatedAtMs,
     this.isCurrentUser = false,
   });
@@ -102,8 +145,11 @@ class ScoreboardEntry {
   final List<String> squadCodes;
   final String? activeSquadCode;
   final String? activeSquadName;
+  final String role;
   final int updatedAtMs;
   final bool isCurrentUser;
+
+  bool get isLeader => role == 'leader';
 
   String? get squadCode =>
       activeSquadCode ?? (squadCodes.isNotEmpty ? squadCodes.first : null);
@@ -175,6 +221,7 @@ class ScoreboardEntry {
     List<String>? squadCodes,
     String? activeSquadCode,
     String? activeSquadName,
+    String? role,
     int? updatedAtMs,
     bool? isCurrentUser,
   }) {
@@ -192,6 +239,7 @@ class ScoreboardEntry {
       squadCodes: squadCodes ?? this.squadCodes,
       activeSquadCode: activeSquadCode ?? this.activeSquadCode,
       activeSquadName: activeSquadName ?? this.activeSquadName,
+      role: role ?? this.role,
       updatedAtMs: updatedAtMs ?? this.updatedAtMs,
       isCurrentUser: isCurrentUser ?? this.isCurrentUser,
     );
@@ -218,6 +266,7 @@ class ScoreboardEntry {
       'tasksCompleted': tasksCompleted,
       'focusMinutes': focusMinutes,
       'currentStreakDays': currentStreakDays,
+      'streak': currentStreakDays,
       'completionRatePercent': completionRatePercent,
       'overallScore': overallScore,
       if (normalizedCodes.isNotEmpty) 'squadCodes': normalizedCodes,
@@ -230,6 +279,7 @@ class ScoreboardEntry {
         'activeSquadName': activeSquadName!.trim(),
         'squadName': activeSquadName!.trim(),
       },
+      'role': role,
       'updatedAtMs': updatedAtMs,
     };
   }
@@ -279,16 +329,39 @@ class ScoreboardEntry {
           : null,
       tasksCompleted: tasks,
       focusMinutes: focusMins,
-      currentStreakDays: (json['currentStreakDays'] as num?)?.toInt() ?? 0,
+      currentStreakDays:
+          ((json['currentStreakDays'] ?? json['streak']) as num?)?.toInt() ?? 0,
       completionRatePercent: rate,
       overallScore: (json['overallScore'] as num?)?.toInt() ?? computedScore,
       squadCodes: List<String>.unmodifiable(parsedCodes),
       activeSquadCode: parsedActiveCode,
       activeSquadName:
           rawActiveName != null && rawActiveName.isNotEmpty ? rawActiveName : null,
-      updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? 0,
+      role: (json['role'] as String?)?.trim().isNotEmpty == true
+          ? (json['role'] as String).trim()
+          : 'member',
+      updatedAtMs: _parseUpdatedAtMs(json),
       isCurrentUser: isCurrentUser,
     );
+  }
+
+  static int _parseUpdatedAtMs(Map<String, dynamic> json) {
+    final direct = json['updatedAtMs'];
+    if (direct is num) return direct.toInt();
+    final updatedAt = json['updatedAt'];
+    if (updatedAt is num) return updatedAt.toInt();
+    if (updatedAt is String) {
+      final parsed = DateTime.tryParse(updatedAt);
+      if (parsed != null) return parsed.toUtc().millisecondsSinceEpoch;
+    }
+    if (updatedAt != null) {
+      try {
+        final dynamic ts = updatedAt;
+        final date = ts.toDate() as DateTime;
+        return date.toUtc().millisecondsSinceEpoch;
+      } catch (_) {}
+    }
+    return 0;
   }
 }
 
@@ -304,6 +377,8 @@ class ScoreboardDashboardData {
     this.activeSquad,
     required this.isOfflineOrCached,
     required this.isSignedIn,
+    this.syncError,
+    this.kickedFromSquadName,
   });
 
   final ScoreboardEntry currentUserEntry;
@@ -314,6 +389,8 @@ class ScoreboardDashboardData {
   final SquadInfo? activeSquad;
   final bool isOfflineOrCached;
   final bool isSignedIn;
+  final String? syncError;
+  final String? kickedFromSquadName;
 }
 
 /// Pure calculations for Flow Mode Scoreboard metrics and leaderboard ranking.
@@ -383,30 +460,38 @@ abstract final class ScoreboardCalculator {
     return cleaned;
   }
 
-  /// Filters and ranks [entries] for [category] and [filter].
+  /// Filters and sorts squad members by `focusMinutes` descending, then
+  /// `tasksCompleted` descending (or by an optional explicit [category]).
   static List<ScoreboardEntry> rankEntries({
     required List<ScoreboardEntry> entries,
-    required ScoreboardCategory category,
-    required ScoreboardScopeFilter filter,
+    ScoreboardCategory category = ScoreboardCategory.focusHours,
     String? squadCode,
   }) {
     final normalizedSquad = normalizeSquadCode(squadCode);
-    final filtered = switch (filter) {
-      ScoreboardScopeFilter.allUsers => entries.toList(growable: true),
-      ScoreboardScopeFilter.friendsSquad => entries
-          .where(
-            (e) =>
-                e.isCurrentUser ||
-                (normalizedSquad != null && e.belongsToSquad(normalizedSquad)),
-          )
-          .toList(growable: true),
-    };
+    final filtered = entries
+        .where(
+          (e) =>
+              e.isCurrentUser ||
+              normalizedSquad == null ||
+              e.belongsToSquad(normalizedSquad) ||
+              e.squadCodes.isEmpty,
+        )
+        .toList(growable: true);
 
     filtered.sort((a, b) {
-      final primaryCmp = b.metricFor(category).compareTo(a.metricFor(category));
-      if (primaryCmp != 0) return primaryCmp;
-      final scoreCmp = b.overallScore.compareTo(a.overallScore);
-      if (scoreCmp != 0) return scoreCmp;
+      if (category == ScoreboardCategory.focusHours) {
+        final focusCmp = b.focusMinutes.compareTo(a.focusMinutes);
+        if (focusCmp != 0) return focusCmp;
+        final tasksCmp = b.tasksCompleted.compareTo(a.tasksCompleted);
+        if (tasksCmp != 0) return tasksCmp;
+      } else {
+        final primaryCmp = b.metricFor(category).compareTo(a.metricFor(category));
+        if (primaryCmp != 0) return primaryCmp;
+        final focusCmp = b.focusMinutes.compareTo(a.focusMinutes);
+        if (focusCmp != 0) return focusCmp;
+        final tasksCmp = b.tasksCompleted.compareTo(a.tasksCompleted);
+        if (tasksCmp != 0) return tasksCmp;
+      }
       if (a.isCurrentUser != b.isCurrentUser) {
         return a.isCurrentUser ? -1 : 1;
       }

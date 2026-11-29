@@ -34,24 +34,10 @@ class _FakeScoreboardRemoteStore implements ScoreboardRemoteStore {
 
   List<ScoreboardEntry> remoteEntries;
   final Map<String, SquadInfo> squadsByCode;
+  final Map<String, Map<String, ScoreboardEntry>> squadMembersByCode =
+      <String, Map<String, ScoreboardEntry>>{};
   bool shouldFailFetch;
   final List<ScoreboardEntry> published = <ScoreboardEntry>[];
-
-  @override
-  Future<List<ScoreboardEntry>> fetchLeaderboard() async {
-    if (shouldFailFetch) {
-      throw Exception('Offline remote fetch failed');
-    }
-    return remoteEntries;
-  }
-
-  @override
-  Future<void> upsertEntry(ScoreboardEntry entry) async {
-    if (shouldFailFetch) {
-      throw Exception('Offline publish failed');
-    }
-    published.add(entry);
-  }
 
   @override
   Future<SquadInfo?> fetchSquadByCode(String code) async {
@@ -71,6 +57,61 @@ class _FakeScoreboardRemoteStore implements ScoreboardRemoteStore {
     }
     squadsByCode[squad.code] = squad;
     return true;
+  }
+
+  @override
+  Future<int> getSquadMemberCount(String squadCode) async {
+    final members = <String, ScoreboardEntry>{
+      for (final e in remoteEntries)
+        if (e.belongsToSquad(squadCode)) e.uid: e,
+      ...?squadMembersByCode[squadCode],
+    };
+    return members.length;
+  }
+
+  @override
+  Future<void> upsertSquadMember(
+    String squadCode,
+    ScoreboardEntry entry, {
+    int? updatedMemberCount,
+  }) async {
+    if (shouldFailFetch) {
+      throw Exception('Offline squad member upsert failed');
+    }
+    published.add(entry);
+    squadMembersByCode.putIfAbsent(
+      squadCode,
+      () => <String, ScoreboardEntry>{},
+    )[entry.uid] = entry;
+  }
+
+  @override
+  Future<void> removeSquadMember(
+    String squadCode,
+    String uid, {
+    bool recordKick = false,
+    String? targetEmail,
+  }) async {
+    squadMembersByCode[squadCode]?.remove(uid);
+  }
+
+  @override
+  Future<void> clearMemberKicked(
+    String squadCode,
+    List<String> identifiers,
+  ) async {}
+
+  @override
+  Stream<List<ScoreboardEntry>> watchSquadMembers(String squadCode) async* {
+    if (shouldFailFetch) {
+      throw Exception('Offline squad stream failed');
+    }
+    final members = <String, ScoreboardEntry>{
+      for (final e in remoteEntries)
+        if (e.belongsToSquad(squadCode)) e.uid: e,
+      ...?squadMembersByCode[squadCode],
+    };
+    yield members.values.toList();
   }
 }
 
@@ -95,7 +136,7 @@ class _FakeSignedInAuthClient implements GoogleAuthClient {
 
   @override
   Future<GoogleUserSummary> signIn({
-    List<String> scopeHint = const <String>[kGoogleTasksScope],
+    List<String> scopeHint = const <String>['email', 'profile'],
   }) async {
     return user!;
   }
@@ -178,18 +219,16 @@ void main() {
         updatedAtMs: 1,
       );
 
-      final focusRankedAll = ScoreboardCalculator.rankEntries(
+      final focusRanked = ScoreboardCalculator.rankEntries(
         entries: [me, squadFriend, outsider],
         category: ScoreboardCategory.focusHours,
-        filter: ScoreboardScopeFilter.allUsers,
         squadCode: 'SQUAD11',
       );
-      expect(focusRankedAll.map((e) => e.uid), ['u3', 'u1', 'u2']);
+      expect(focusRanked.map((e) => e.uid), ['u1', 'u2']);
 
       final tasksSquadOnly = ScoreboardCalculator.rankEntries(
         entries: [me, squadFriend, outsider],
         category: ScoreboardCategory.tasksCompleted,
-        filter: ScoreboardScopeFilter.friendsSquad,
         squadCode: 'SQUAD11',
       );
       expect(tasksSquadOnly.map((e) => e.uid), ['u2', 'u1']);
@@ -283,9 +322,9 @@ void main() {
     );
   });
 
-  group('ScoreboardScreen 3-category scoreboard & offline resilience', () {
+  group('Squad-Only ScoreboardScreen & offline resilience', () {
     testWidgets(
-      'computes local 3 categories accurately, switches categories, and handles squad filter & offline cache',
+      'computes local metrics accurately, sorts squad members by focus & tasks, and keeps offline cache on network failure',
       (tester) async {
         final fixedNow = DateTime(2026, 11, 28, 15, 0);
         final todayKey = DateTimeUtils.toLocalDateKey(fixedNow);
@@ -328,8 +367,6 @@ void main() {
           ),
         );
 
-        // Expected local overallScore:
-        // (2 * 10) + (1.5 * 25).round() + (50.0 * 2).round() = 20 + 38 + 100 = 158
         final fakeAuth = _FakeSignedInAuthClient(
           const GoogleUserSummary(
             id: 'user_me',
@@ -389,61 +426,23 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Initial Overall Performance view: podium, telemetry card, and gap indicator.
-        expect(find.text('Leaderboard'), findsOneWidget);
-        expect(find.text('Overall'), findsOneWidget);
-        expect(find.text('Focus'), findsOneWidget);
-        expect(find.text('Tasks'), findsOneWidget);
-        expect(find.text('Flow Squad \u2022 FLOW42X'), findsOneWidget);
-        expect(find.text('Global'), findsOneWidget);
-        expect(find.text('Rank #3'), findsOneWidget);
-        expect(find.text('158'), findsWidgets);
-        expect(find.text('152 pts behind #1'), findsOneWidget);
-
-        // Switch to Focus category -> telemetry updates hero metric & gap vs #1 (Zoe 4h 0m).
-        await tester.tap(
-          find.byKey(const ValueKey('scoreboard_category_focusHours')),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('Rank #2'), findsOneWidget);
+        // Squad-only UI renders Flow Squad + live members (Zoe from ZZZZ999 excluded).
+        expect(find.text('Squad Leaderboard'), findsOneWidget);
+        expect(find.text('Global'), findsNothing);
+        expect(find.text('Flow Squad'), findsOneWidget);
+        expect(find.text('FLOW42X'), findsOneWidget);
+        expect(find.text('Karthik'), findsWidgets);
+        expect(find.text('You'), findsOneWidget);
         expect(find.text('1h 30m'), findsWidgets);
-        expect(find.text('2h 30m behind #1'), findsOneWidget);
-        expect(find.text('4h 0m'), findsWidgets);
-
-        // Switch to Tasks category -> Sam (6 tasks) leads; Karthik (2) is 4 tasks behind.
-        await tester.tap(
-          find.byKey(const ValueKey('scoreboard_category_tasksCompleted')),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('Rank #2'), findsOneWidget);
-        expect(find.text('4 tasks behind #1'), findsOneWidget);
-
-        // Tap Sam on the podium -> Head-to-Head comparison modal opens with all 3 metrics + streak.
-        await tester.tap(find.text('Sam').first);
-        await tester.pumpAndSettle();
-        expect(find.text('You vs. Sam'), findsOneWidget);
-        expect(find.text('Overall Score'), findsOneWidget);
-        expect(find.text('Tasks Completed'), findsWidgets);
-        expect(find.text('Focus Hours'), findsOneWidget);
-        expect(find.text('Streak'), findsOneWidget);
-
-        // Dismiss Head-to-Head modal.
-        await tester.tapAt(const Offset(20, 40));
-        await tester.pumpAndSettle();
-
-        // Toggle scope to Friends Squad -> Zoe disappears, empty #3 slot renders '+ Invite'.
-        await tester.tap(find.byKey(const ValueKey('leaderboard_scope_toggle')));
-        await tester.pumpAndSettle();
-        expect(find.text('Squad'), findsOneWidget);
-        expect(find.text('+ Invite'), findsOneWidget);
+        expect(find.text('Sam'), findsWidgets);
         expect(find.text('Zoe'), findsNothing);
 
-        // Switch offline -> pull down refresh still keeps cached friend Sam + live Karthik.
+        // Switch offline -> cached friend Sam + live Karthik remain rendered.
         fakeRemote.shouldFailFetch = true;
-        await tester.drag(find.byType(CustomScrollView), const Offset(0, 250));
+        await tester.drag(find.byType(ListView), const Offset(0, 250));
         await tester.pumpAndSettle();
         expect(find.text('Sam'), findsWidgets);
-        expect(find.text('Live local sync'), findsOneWidget);
+        expect(find.text('Karthik'), findsWidgets);
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(Duration.zero);
@@ -554,236 +553,6 @@ void main() {
       expect(legacyParsed.squadName, 'Old Team');
     });
 
-    testWidgets(
-      'ScoreboardScreen renders redesigned Leaderboard podium, Bento cards, #4+ list & Invite friend slots',
-      (tester) async {
-        SharedPreferences.setMockInitialValues(<String, Object>{
-          kScoreboardSquadCodePrefKey: 'X7K9P2M',
-          kScoreboardSquadNamePrefKey: 'Alpha Squad',
-        });
-        final fixedNow = DateTime(2026, 11, 28, 12, 0);
-        final db = AppDatabase.forTesting(NativeDatabase.memory());
-
-        final fakeAuth = _FakeSignedInAuthClient(
-          const GoogleUserSummary(
-            id: 'me_1',
-            email: 'me@flow.app',
-            displayName: 'Alex Mercer',
-          ),
-        );
-        addTearDown(fakeAuth.dispose);
-
-        final fakeRemote = _FakeScoreboardRemoteStore(
-          squadsByCode: <String, SquadInfo>{
-            'NEW999X': const SquadInfo(
-              code: 'NEW999X',
-              name: 'Night Owls',
-              createdByUserId: 'p1',
-            ),
-          },
-          remoteEntries: const <ScoreboardEntry>[
-            ScoreboardEntry(
-              uid: 'p1',
-              displayName: 'Aria',
-              tasksCompleted: 12,
-              focusMinutes: 180,
-              currentStreakDays: 7,
-              completionRatePercent: 90,
-              overallScore: 375,
-              squadCodes: ['X7K9P2M'],
-              activeSquadCode: 'X7K9P2M',
-              activeSquadName: 'Alpha Squad',
-              updatedAtMs: 1,
-            ),
-            ScoreboardEntry(
-              uid: 'p2',
-              displayName: 'Liam',
-              tasksCompleted: 8,
-              focusMinutes: 120,
-              currentStreakDays: 4,
-              completionRatePercent: 80,
-              overallScore: 290,
-              squadCodes: ['X7K9P2M'],
-              activeSquadCode: 'X7K9P2M',
-              activeSquadName: 'Alpha Squad',
-              updatedAtMs: 1,
-            ),
-            ScoreboardEntry(
-              uid: 'p3',
-              displayName: 'Nora',
-              tasksCompleted: 5,
-              focusMinutes: 90,
-              currentStreakDays: 2,
-              completionRatePercent: 70,
-              overallScore: 228,
-              squadCodes: ['X7K9P2M'],
-              activeSquadCode: 'X7K9P2M',
-              activeSquadName: 'Alpha Squad',
-              updatedAtMs: 1,
-            ),
-          ],
-        );
-
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              appDatabaseProvider.overrideWith((ref) {
-                ref.onDispose(db.close);
-                return db;
-              }),
-              nowProvider.overrideWithValue(() => fixedNow),
-              googleAuthClientProvider.overrideWithValue(fakeAuth),
-              scoreboardRemoteStoreProvider.overrideWithValue(fakeRemote),
-            ],
-            child: MaterialApp(
-              theme: AppTheme.light(),
-              home: const ScoreboardScreen(),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        expect(find.text('Leaderboard'), findsOneWidget);
-        expect(find.text('Alpha Squad \u2022 X7K9P2M'), findsOneWidget);
-        expect(find.text('Overall'), findsOneWidget);
-        expect(find.text('Focus'), findsOneWidget);
-        expect(find.text('Tasks'), findsOneWidget);
-        expect(find.text('Rank #4'), findsOneWidget);
-        expect(find.text('04'), findsOneWidget);
-        expect(find.textContaining('Alex Mercer'), findsWidgets);
-
-        // Tap rank #4 row in the bottom tray -> opens Head-to-Head sheet cleanly.
-        await tester.scrollUntilVisible(
-          find.text('04'),
-          150,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.tap(find.textContaining('Alex Mercer').last);
-        await tester.pumpAndSettle();
-        expect(find.textContaining('You vs.'), findsOneWidget);
-
-        // Dismiss Head-to-Head sheet, open Friends Squad sheet while focusing TextField,
-        // enter a 7-character code, join, and finish exit transition without assertions.
-        await tester.tapAt(const Offset(20, 40));
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.byTooltip('Manage squad'));
-        await tester.pumpAndSettle();
-        expect(find.text('Friends Squad'), findsOneWidget);
-        expect(find.text('YOUR TEAMS'), findsOneWidget);
-
-        await tester.enterText(
-          find.byKey(const ValueKey('join_squad_code_field')),
-          'new999x',
-        );
-        await tester.ensureVisible(
-          find.byKey(const ValueKey('join_squad_button')),
-        );
-        await tester.tap(find.byKey(const ValueKey('join_squad_button')));
-        await tester.pumpAndSettle();
-
-        expect(find.text('Friends Squad'), findsNothing);
-        expect(find.text('Night Owls \u2022 NEW999X'), findsOneWidget);
-
-        // Open sheet again: BOTH Alpha Squad and Night Owls are in YOUR TEAMS!
-        await tester.tap(find.byTooltip('Manage squad'));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('team_row_X7K9P2M')), findsOneWidget);
-        expect(find.byKey(const ValueKey('team_row_NEW999X')), findsOneWidget);
-
-        // Switch back to Alpha Squad and leave Night Owls cleanly.
-        await tester.tap(find.byKey(const ValueKey('team_row_X7K9P2M')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('leave_squad_NEW999X')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('team_row_NEW999X')), findsNothing);
-
-        await tester.tap(find.widgetWithText(TextButton, 'Done'));
-        await tester.pumpAndSettle();
-        expect(find.text('Alpha Squad \u2022 X7K9P2M'), findsOneWidget);
-
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(Duration.zero);
-      },
-    );
-
-    testWidgets(
-      'creating a custom named squad generates a 7-char code, updates Leaderboard header, and closes cleanly',
-      (tester) async {
-        SharedPreferences.setMockInitialValues(<String, Object>{});
-        final fixedNow = DateTime(2026, 11, 28, 12, 0);
-        final db = AppDatabase.forTesting(NativeDatabase.memory());
-
-        final fakeAuth = _FakeSignedInAuthClient(
-          const GoogleUserSummary(
-            id: 'creator_1',
-            email: 'creator@flow.app',
-            displayName: 'Karthik',
-          ),
-        );
-        addTearDown(fakeAuth.dispose);
-
-        final fakeRemote = _FakeScoreboardRemoteStore();
-
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              appDatabaseProvider.overrideWith((ref) {
-                ref.onDispose(db.close);
-                return db;
-              }),
-              nowProvider.overrideWithValue(() => fixedNow),
-              googleAuthClientProvider.overrideWithValue(fakeAuth),
-              scoreboardRemoteStoreProvider.overrideWithValue(fakeRemote),
-            ],
-            child: MaterialApp(
-              theme: AppTheme.light(),
-              home: const ScoreboardScreen(),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        expect(find.text('Create / Join Squad'), findsOneWidget);
-
-        await tester.tap(find.byTooltip('Manage squad'));
-        await tester.pumpAndSettle();
-
-        await tester.enterText(
-          find.byKey(const ValueKey('squad_name_field')),
-          'Embed Crew',
-        );
-        await tester.ensureVisible(
-          find.byKey(const ValueKey('create_squad_button')),
-        );
-        await tester.tap(find.byKey(const ValueKey('create_squad_button')));
-        await tester.pumpAndSettle();
-
-        expect(fakeRemote.squadsByCode.length, 1);
-        final created = fakeRemote.squadsByCode.values.single;
-        expect(created.name, 'Embed Crew');
-        expect(created.code.length, 7);
-
-        expect(
-          find.byKey(const ValueKey('active_squad_code_text')),
-          findsOneWidget,
-        );
-        expect(find.text(created.code), findsOneWidget);
-
-        await tester.tap(find.widgetWithText(TextButton, 'Done'));
-        await tester.pumpAndSettle();
-
-        expect(find.text('Friends Squad'), findsNothing);
-        expect(
-          find.text('Embed Crew \u2022 ${created.code}'),
-          findsOneWidget,
-        );
-
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(Duration.zero);
-      },
-    );
-
     test('ScoreboardSyncService joins multiple teams, switches active team, and publishes squadCodes', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -850,7 +619,6 @@ void main() {
 
       final dashboard = await service.loadDashboard(
         category: ScoreboardCategory.overallPerformance,
-        filter: ScoreboardScopeFilter.friendsSquad,
       );
       expect(dashboard.joinedSquads.length, 2);
       expect(dashboard.activeSquad?.name, 'Robotics Lab');
@@ -877,7 +645,16 @@ void main() {
     });
 
     test('falls back cleanly to live local metrics when remote fetch fails without cache', () async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        scoreboardScopedKey(
+          kOfflineGuestAccountKey,
+          kScoreboardSquadCodePrefKey,
+        ): 'K9M4X2P',
+        scoreboardScopedKey(
+          kOfflineGuestAccountKey,
+          kScoreboardSquadNamePrefKey,
+        ): 'Robotics Lab',
+      });
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
 
@@ -887,10 +664,10 @@ void main() {
         remoteStore: fakeRemote,
         currentUserReader: () => null,
       );
+      addTearDown(service.dispose);
 
       final offlineSnapshot = await service.loadDashboard(
         category: ScoreboardCategory.overallPerformance,
-        filter: ScoreboardScopeFilter.allUsers,
       );
       expect(offlineSnapshot.isOfflineOrCached, isTrue);
       expect(offlineSnapshot.isSignedIn, isFalse);
@@ -936,6 +713,7 @@ void main() {
         final repo = container.read(taskRepositoryProvider);
         final actions = container.read(taskActionsProvider);
         final scoreboardService = container.read(scoreboardSyncServiceProvider);
+        await scoreboardService.createSquad('Solo Crew');
         final progressRepo = ProgressRepository(
           db: db,
           nowProvider: () => fixedNow,

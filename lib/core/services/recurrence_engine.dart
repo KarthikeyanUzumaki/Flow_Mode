@@ -8,6 +8,29 @@ import '../utils/date_time_utils.dart';
 class RecurrenceEngine {
   const RecurrenceEngine();
 
+  /// Returns `true` if [date] falls on [rule]'s schedule.
+  bool matchesDate({
+    required RecurrenceRuleSpec rule,
+    required DateTime date,
+  }) {
+    return matchesDateKey(
+      rule: rule,
+      dateKey: DateTimeUtils.toLocalDateKey(date),
+    );
+  }
+
+  /// Returns `true` if local `YYYY-MM-DD` [dateKey] falls on [rule]'s schedule.
+  bool matchesDateKey({
+    required RecurrenceRuleSpec rule,
+    required String dateKey,
+  }) {
+    return generateDatesInRange(
+      rule: rule,
+      rangeStartDate: dateKey,
+      rangeEndDate: dateKey,
+    ).isNotEmpty;
+  }
+
   /// Generates sorted local calendar date keys inside `[rangeStartDate, rangeEndDate]`
   /// clipped to `[rule.startDate, rule.endDate]`.
   List<String> generateDatesInRange({

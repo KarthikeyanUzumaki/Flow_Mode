@@ -23,7 +23,7 @@ class TaskRepository {
     RecurrenceEngine? recurrenceEngine,
     Uuid? uuid,
     DateTime Function()? nowProvider,
-    this.rollingHorizonDays = 90,
+    this.rollingHorizonDays = 14,
     this.reminderHorizonDays = 30,
   })  : _recurrenceEngine = recurrenceEngine ?? const RecurrenceEngine(),
         _uuid = uuid ?? const Uuid(),
@@ -271,194 +271,20 @@ class TaskRepository {
           updatedAt: Value(nowMs),
         ),
       );
-
-      await _materializeRuleDates(
-        taskId: resolvedTaskId,
-        rule: recurrenceRule,
-        rangeStart: recurrenceRule.startDate,
-        rangeEnd: effectiveHorizonEnd,
-        scheduledTime: dueTimeMinutes,
-        nowMs: nowMs,
-      );
-
-      if (reminderOffsetMinutes != null) {
-        await _syncOccurrenceRemindersInWindowTx(
-          taskId: resolvedTaskId,
-          title: title.trim(),
-          reminderOffsetMinutes: reminderOffsetMinutes,
-          fromDate: DateTimeUtils.maxDateKey(todayKey, recurrenceRule.startDate),
-          toDate: DateTimeUtils.minDateKey(
-            effectiveHorizonEnd,
-            _reminderCutoffDateKey,
-          ),
-          nowMs: nowMs,
-        );
-      }
     });
 
     return resolvedTaskId;
   }
 
-  Future<void> _materializeRuleDates({
-    required String taskId,
-    required RecurrenceRuleSpec rule,
-    required String rangeStart,
-    required String rangeEnd,
-    required int? scheduledTime,
-    required int nowMs,
-  }) async {
-    final dates = _recurrenceEngine.generateDatesInRange(
-      rule: rule,
-      rangeStartDate: rangeStart,
-      rangeEndDate: rangeEnd,
-    );
+  /// Virtual projection is computed dynamically in memory, so no future rows
+  /// are pre-materialized into `task_occurrences`.
+  Future<void> ensureRollingHorizon() async {}
 
-    for (final dateKey in dates) {
-      await _db.taskDao.insertOccurrenceIgnoreConflict(
-        TaskOccurrencesCompanion.insert(
-          id: _uuid.v4(),
-          taskId: taskId,
-          scheduledDate: dateKey,
-          scheduledTime: Value(scheduledTime),
-          status: OccurrenceStatus.pending.dbValue,
-          createdAt: nowMs,
-          updatedAt: nowMs,
-        ),
-      );
-    }
-  }
-
-  /// Advances rolling 90-day materialization window for active recurring rules.
-  Future<void> ensureRollingHorizon() async {
-    final todayKey = _localTodayKey;
-    final targetHorizon =
-        DateTimeUtils.addCalendarDays(todayKey, rollingHorizonDays);
-    final reminderCutoff = _reminderCutoffDateKey;
-    final nowMs = _nowProvider().toUtc().millisecondsSinceEpoch;
-
-    await _db.transaction(() async {
-      final rules = await _db.taskDao.getActiveRecurrenceRules();
-      for (final ruleRow in rules) {
-        final taskRow = await _db.taskDao.getTaskById(ruleRow.taskId);
-        if (taskRow == null || taskRow.deletedAt != null) continue;
-
-        final spec = RecurrenceRuleSpec.fromDatabase(
-          recurrenceType: ruleRow.recurrenceType,
-          configurationJson: ruleRow.recurrenceConfiguration,
-          startDate: ruleRow.startDate,
-          endDate: ruleRow.endDate,
-        );
-
-        final clippedTarget = spec.endDate == null
-            ? targetHorizon
-            : DateTimeUtils.minDateKey(spec.endDate!, targetHorizon);
-
-        final currentUntil = ruleRow.materializedUntil;
-        if (currentUntil == null ||
-            currentUntil.compareTo(clippedTarget) < 0) {
-          final rangeStart = currentUntil == null
-              ? spec.startDate
-              : DateTimeUtils.addCalendarDays(currentUntil, 1);
-
-          if (rangeStart.compareTo(clippedTarget) <= 0) {
-            await _materializeRuleDates(
-              taskId: taskRow.id,
-              rule: spec,
-              rangeStart: rangeStart,
-              rangeEnd: clippedTarget,
-              scheduledTime: taskRow.dueTime,
-              nowMs: nowMs,
-            );
-          }
-
-          await _db.taskDao.updateRecurrenceRuleById(
-            ruleRow.id,
-            RecurrenceRulesCompanion(
-              materializedUntil: Value(clippedTarget),
-              updatedAt: Value(nowMs),
-            ),
-          );
-        }
-
-        if (taskRow.reminderOffsetMinutes != null) {
-          await _syncOccurrenceRemindersInWindowTx(
-            taskId: taskRow.id,
-            title: taskRow.title,
-            reminderOffsetMinutes: taskRow.reminderOffsetMinutes!,
-            fromDate: todayKey,
-            toDate: DateTimeUtils.minDateKey(clippedTarget, reminderCutoff),
-            nowMs: nowMs,
-          );
-        }
-      }
-    });
-  }
-
-  /// Lazily materializes recurring occurrences for an arbitrary calendar window
-  /// without filling all intermediate years upfront.
+  /// Virtual projection is computed dynamically in memory for Calendar views.
   Future<void> ensureOccurrencesForRange({
     required String rangeStartDate,
     required String rangeEndDate,
-  }) async {
-    DateTimeUtils.parseLocalDateKey(rangeStartDate);
-    DateTimeUtils.parseLocalDateKey(rangeEndDate);
-    if (rangeEndDate.compareTo(rangeStartDate) < 0) return;
-
-    final nowMs = _nowProvider().toUtc().millisecondsSinceEpoch;
-    final todayKey = _localTodayKey;
-    final reminderCutoff = _reminderCutoffDateKey;
-
-    await _db.transaction(() async {
-      final rules = await _db.taskDao.getActiveRecurrenceRules();
-      for (final ruleRow in rules) {
-        final taskRow = await _db.taskDao.getTaskById(ruleRow.taskId);
-        if (taskRow == null || taskRow.deletedAt != null) continue;
-
-        final spec = RecurrenceRuleSpec.fromDatabase(
-          recurrenceType: ruleRow.recurrenceType,
-          configurationJson: ruleRow.recurrenceConfiguration,
-          startDate: ruleRow.startDate,
-          endDate: ruleRow.endDate,
-        );
-
-        final materializedUntil = ruleRow.materializedUntil;
-        final effectiveStart = materializedUntil == null
-            ? rangeStartDate
-            : DateTimeUtils.maxDateKey(
-                rangeStartDate,
-                DateTimeUtils.addCalendarDays(materializedUntil, 1),
-              );
-
-        if (effectiveStart.compareTo(rangeEndDate) > 0) continue;
-
-        final cacheKey =
-            '${taskRow.id}|${ruleRow.updatedAt}|$effectiveStart..$rangeEndDate';
-        if (_lazilyExpandedWindows.contains(cacheKey)) continue;
-
-        await _materializeRuleDates(
-          taskId: taskRow.id,
-          rule: spec,
-          rangeStart: effectiveStart,
-          rangeEnd: rangeEndDate,
-          scheduledTime: taskRow.dueTime,
-          nowMs: nowMs,
-        );
-        _lazilyExpandedWindows.add(cacheKey);
-
-        if (taskRow.reminderOffsetMinutes != null &&
-            effectiveStart.compareTo(reminderCutoff) <= 0) {
-          await _syncOccurrenceRemindersInWindowTx(
-            taskId: taskRow.id,
-            title: taskRow.title,
-            reminderOffsetMinutes: taskRow.reminderOffsetMinutes!,
-            fromDate: DateTimeUtils.maxDateKey(todayKey, effectiveStart),
-            toDate: DateTimeUtils.minDateKey(rangeEndDate, reminderCutoff),
-            nowMs: nowMs,
-          );
-        }
-      }
-    });
-  }
+  }) async {}
 
   /// Updates parent task properties; for recurring tasks, updates ONLY future
   /// pending occurrences (`scheduled_date >= localToday`) so history stays intact.
@@ -709,10 +535,51 @@ class TaskRepository {
     });
   }
 
+  /// Materializes a single `task_occurrences` row on demand only when the user
+  /// checks off, skips, or reschedules a virtually projected occurrence.
+  Future<String> _resolveOccurrenceId(String occurrenceId) async {
+    if (!occurrenceId.startsWith('virtual|')) return occurrenceId;
+    final parts = occurrenceId.split('|');
+    if (parts.length != 3) {
+      throw ArgumentError('Invalid virtual occurrence id: $occurrenceId');
+    }
+    final taskId = parts[1];
+    final dateKey = parts[2];
+    final existing = await _db.taskDao.getOccurrenceByTaskAndDate(
+      taskId,
+      dateKey,
+    );
+    if (existing != null) return existing.id;
+
+    final parent = await _db.taskDao.getTaskById(taskId);
+    if (parent == null || parent.deletedAt != null) {
+      throw StateError('Parent task $taskId not found.');
+    }
+    final nowMs = _nowProvider().toUtc().millisecondsSinceEpoch;
+    final newId = _uuid.v4();
+    await _db.taskDao.insertOccurrenceIgnoreConflict(
+      TaskOccurrencesCompanion.insert(
+        id: newId,
+        taskId: taskId,
+        scheduledDate: dateKey,
+        scheduledTime: Value(parent.dueTime),
+        status: OccurrenceStatus.pending.dbValue,
+        createdAt: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+    final created = await _db.taskDao.getOccurrenceByTaskAndDate(
+      taskId,
+      dateKey,
+    );
+    return created?.id ?? newId;
+  }
+
   Future<void> completeOccurrence(
     String occurrenceId, {
     Duration? fixedTimezoneOffset,
   }) async {
+    occurrenceId = await _resolveOccurrenceId(occurrenceId);
     final occ = await _db.taskDao.getOccurrenceById(occurrenceId);
     if (occ == null) {
       throw StateError('Occurrence $occurrenceId not found.');
@@ -770,6 +637,7 @@ class TaskRepository {
   }
 
   Future<void> skipOccurrence(String occurrenceId) async {
+    occurrenceId = await _resolveOccurrenceId(occurrenceId);
     final occ = await _db.taskDao.getOccurrenceById(occurrenceId);
     if (occ == null) {
       throw StateError('Occurrence $occurrenceId not found.');
@@ -802,6 +670,7 @@ class TaskRepository {
         targetStatus != OccurrenceStatus.inProgress) {
       throw ArgumentError('Reopen target must be pending or inProgress.');
     }
+    occurrenceId = await _resolveOccurrenceId(occurrenceId);
     final occ = await _db.taskDao.getOccurrenceById(occurrenceId);
     if (occ == null) {
       throw StateError('Occurrence $occurrenceId not found.');
@@ -853,6 +722,7 @@ class TaskRepository {
       throw RangeError.range(newTimeMinutes, 0, 1439, 'newTimeMinutes');
     }
 
+    occurrenceId = await _resolveOccurrenceId(occurrenceId);
     final occ = await _db.taskDao.getOccurrenceById(occurrenceId);
     if (occ == null) {
       throw StateError('Occurrence $occurrenceId not found.');
@@ -926,7 +796,6 @@ class TaskRepository {
     final effectiveHorizonEnd = newRule.endDate == null
         ? horizonEnd
         : DateTimeUtils.minDateKey(newRule.endDate!, horizonEnd);
-    final materializeFrom = DateTimeUtils.maxDateKey(newRule.startDate, todayKey);
     _lazilyExpandedWindows.removeWhere((k) => k.startsWith('$taskId|'));
 
     await _db.transaction(() async {
@@ -956,31 +825,6 @@ class TaskRepository {
         taskId: taskId,
         fromDate: todayKey,
       );
-
-      if (materializeFrom.compareTo(effectiveHorizonEnd) <= 0) {
-        await _materializeRuleDates(
-          taskId: taskId,
-          rule: newRule,
-          rangeStart: materializeFrom,
-          rangeEnd: effectiveHorizonEnd,
-          scheduledTime: task.dueTime,
-          nowMs: nowMs,
-        );
-      }
-
-      if (task.reminderOffsetMinutes != null) {
-        await _syncOccurrenceRemindersInWindowTx(
-          taskId: taskId,
-          title: task.title,
-          reminderOffsetMinutes: task.reminderOffsetMinutes!,
-          fromDate: todayKey,
-          toDate: DateTimeUtils.minDateKey(
-            effectiveHorizonEnd,
-            _reminderCutoffDateKey,
-          ),
-          nowMs: nowMs,
-        );
-      }
     });
   }
 
@@ -1109,13 +953,114 @@ class TaskRepository {
         .asyncMap((_) => getAllTaskItems());
   }
 
-  Future<List<TaskItem>> getAllTaskItems() async {
+  /// Watches all task items with recurring tasks projected dynamically in memory
+  /// over `[rangeStartDate, rangeEndDate]` for Calendar & Timeline views without
+  /// persisting future rows to `task_occurrences`.
+  Stream<List<TaskItem>> watchTaskItemsInRange({
+    required String rangeStartDate,
+    required String rangeEndDate,
+  }) {
+    return _db
+        .customSelect(
+          'SELECT 1',
+          readsFrom: {
+            _db.tasks,
+            _db.taskOccurrences,
+            _db.recurrenceRules,
+            _db.categories,
+          },
+        )
+        .watch()
+        .asyncMap(
+          (_) => getAllTaskItems(
+            rangeStartDate: rangeStartDate,
+            rangeEndDate: rangeEndDate,
+          ),
+        );
+  }
+
+  Future<List<TaskItem>> getAllTaskItems({
+    String? rangeStartDate,
+    String? rangeEndDate,
+  }) async {
     final oneOffs = await _db.taskDao.getActiveOneOffTasks();
     final occurrences = await _db.taskDao.getAllActiveOccurrences();
-    return <TaskItem>[
+    final items = <TaskItem>[
       ...oneOffs.map(_mapOneOff),
       ...occurrences.map(_mapOccurrence),
     ];
+
+    final coveredKeys = <String>{};
+    for (final occ in occurrences) {
+      coveredKeys.add('${occ.occurrence.taskId}|${occ.occurrence.scheduledDate}');
+    }
+
+    final todayKey = _localTodayKey;
+    final projStart = rangeStartDate ?? todayKey;
+    final projEnd =
+        rangeEndDate ?? DateTimeUtils.addCalendarDays(todayKey, rollingHorizonDays);
+    if (projStart.compareTo(projEnd) <= 0) {
+      final activeRules = await _db.taskDao.getActiveRecurrenceRules();
+      if (activeRules.isNotEmpty) {
+        final categories = await _db.categoryDao.getAllCategories();
+        final categoryById = <String, CategoryRow>{
+          for (final c in categories) c.id: c,
+        };
+        for (final ruleRow in activeRules) {
+          final task = await _db.taskDao.getTaskById(ruleRow.taskId);
+          if (task == null || task.deletedAt != null) continue;
+
+          final spec = RecurrenceRuleSpec.fromDatabase(
+            recurrenceType: ruleRow.recurrenceType,
+            configurationJson: ruleRow.recurrenceConfiguration,
+            startDate: ruleRow.startDate,
+            endDate: ruleRow.endDate,
+          );
+          final effStart = DateTimeUtils.maxDateKey(
+            projStart,
+            DateTimeUtils.maxDateKey(todayKey, spec.startDate),
+          );
+          final effEnd = spec.endDate == null
+              ? projEnd
+              : DateTimeUtils.minDateKey(spec.endDate!, projEnd);
+          if (effStart.compareTo(effEnd) > 0) continue;
+
+          final catRow =
+              task.categoryId == null ? null : categoryById[task.categoryId!];
+          final dates = _recurrenceEngine.generateDatesInRange(
+            rule: spec,
+            rangeStartDate: effStart,
+            rangeEndDate: effEnd,
+          );
+          for (final dateKey in dates) {
+            if (coveredKeys.contains('${task.id}|$dateKey')) continue;
+            items.add(
+              TaskItem(
+                taskId: task.id,
+                occurrenceId: 'virtual|${task.id}|$dateKey',
+                title: task.title,
+                description: task.description,
+                dueDate: dateKey,
+                dueTimeMinutes: task.dueTime,
+                estimatedMinutes: task.estimatedMinutes,
+                priority: _priorityFromDb(task.priority),
+                category: _mapCategory(catRow),
+                isRecurring: true,
+                recurrenceRuleId: ruleRow.id,
+                recurrenceRule: spec,
+                isRecurrenceActive: ruleRow.isActive,
+                occurrenceStatus: OccurrenceStatus.pending,
+                reminderOffsetMinutes: task.reminderOffsetMinutes,
+                createdAtMs: task.createdAt,
+                updatedAtMs: task.updatedAt,
+              ),
+            );
+          }
+        }
+      }
+    }
+
+    return items;
   }
 
   Future<List<TaskItem>> queryTasks(TaskFilter filter) async {

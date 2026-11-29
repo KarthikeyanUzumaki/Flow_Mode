@@ -4,18 +4,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/database/database_providers.dart';
 import '../core/services/app_preferences_service.dart';
 import '../core/services/focus_bridge_service.dart';
 import '../core/services/google_auth_service.dart';
-import '../core/services/google_tasks_sync_service.dart';
 import '../core/services/notification_service.dart';
 import '../core/services/reminder_sync_coordinator.dart';
+import '../core/services/scoreboard_sync_service.dart';
+import '../core/utils/clock_provider.dart';
 import '../features/auth/presentation/google_sign_in_gate_screen.dart';
 import '../features/calendar/presentation/calendar_providers.dart';
 import '../features/focus/presentation/focus_providers.dart';
+import '../features/scoreboard/presentation/scoreboard_providers.dart';
+import '../features/settings/presentation/settings_screen.dart';
 import '../features/settings/presentation/theme_controller.dart';
 import '../features/tasks/data/task_repository.dart';
 import '../features/tasks/presentation/widgets/task_detail_sheet.dart';
+import '../features/today/presentation/today_providers.dart';
 import 'constants/app_constants.dart';
 import 'router.dart';
 import 'theme/app_theme.dart';
@@ -35,8 +40,7 @@ class _FlowModeAppState extends ConsumerState<FlowModeApp>
   late final GoRouter _router;
   StreamSubscription<NotificationTapTarget>? _tapSub;
   StreamSubscription<FocusBridgeEvent>? _focusBridgeSub;
-  Timer? _foregroundSyncTimer;
-  bool _isResumed = true;
+  Timer? _midnightRolloverTimer;
 
   @override
   void initState() {
@@ -48,7 +52,22 @@ class _FlowModeAppState extends ConsumerState<FlowModeApp>
       if (!mounted) return;
       // Start silent Google auth/offline check after first frame paints.
       ref.read(googleAuthProvider);
+      _scheduleMidnightRollover();
       unawaited(_bootstrapPlatformIntegrations());
+    });
+  }
+
+  void _scheduleMidnightRollover() {
+    _midnightRolloverTimer?.cancel();
+    final now = ref.read(nowProvider)();
+    final nextMidnight = DateTime(now.year, now.month, now.day + 1, 0, 0, 1);
+    final delay = nextMidnight.difference(now);
+    final safeDelay =
+        delay.isNegative ? const Duration(seconds: 1) : delay;
+    _midnightRolloverTimer = Timer(safeDelay, () {
+      if (!mounted) return;
+      ref.read(currentDateKeyProvider.notifier).syncWithClock();
+      _scheduleMidnightRollover();
     });
   }
 
@@ -123,26 +142,12 @@ class _FlowModeAppState extends ConsumerState<FlowModeApp>
     });
   }
 
-  void _syncForegroundPolling(bool isSignedIn) {
-    if (!_isResumed || !isSignedIn) {
-      _foregroundSyncTimer?.cancel();
-      _foregroundSyncTimer = null;
-      return;
-    }
-    _foregroundSyncTimer ??= Timer.periodic(
-      const Duration(seconds: 30),
-      (_) {
-        if (!mounted || !_isResumed) return;
-        unawaited(ref.read(googleTasksSyncProvider).pullFromGoogleTasks());
-      },
-    );
-  }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
     if (state == AppLifecycleState.resumed) {
-      _isResumed = true;
+      ref.read(currentDateKeyProvider.notifier).syncWithClock();
+      _scheduleMidnightRollover();
       unawaited(
         ref
             .read(reminderSyncCoordinatorProvider)
@@ -151,21 +156,17 @@ class _FlowModeAppState extends ConsumerState<FlowModeApp>
       unawaited(
         ref.read(focusControllerProvider.notifier).reconcileFromNative(),
       );
-      unawaited(ref.read(googleTasksSyncProvider).pullFromGoogleTasks());
-      _syncForegroundPolling(ref.read(googleAuthProvider).isSignedIn);
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.detached) {
-      _isResumed = false;
-      _foregroundSyncTimer?.cancel();
-      _foregroundSyncTimer = null;
+      unawaited(
+        ref.read(scoreboardSyncServiceProvider).syncStatsToAllJoinedSquads(),
+      );
     }
   }
 
   @override
   void didChangeLocales(List<Locale>? locales) {
     if (mounted) {
+      ref.read(currentDateKeyProvider.notifier).syncWithClock();
+      _scheduleMidnightRollover();
       unawaited(
         ref
             .read(reminderSyncCoordinatorProvider)
@@ -176,8 +177,8 @@ class _FlowModeAppState extends ConsumerState<FlowModeApp>
 
   @override
   void dispose() {
-    _foregroundSyncTimer?.cancel();
-    _foregroundSyncTimer = null;
+    _midnightRolloverTimer?.cancel();
+    _midnightRolloverTimer = null;
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_tapSub?.cancel());
     unawaited(_focusBridgeSub?.cancel());
@@ -209,13 +210,23 @@ class _FlowModeAppState extends ConsumerState<FlowModeApp>
       ),
     );
 
-    ref.listen<bool>(
-      googleAuthProvider.select((s) => s.isSignedIn),
-      (previous, isSignedIn) {
-        _syncForegroundPolling(isSignedIn);
-        if (previous != true && isSignedIn) {
-          unawaited(ref.read(googleTasksSyncProvider).pullFromGoogleTasks());
-        }
+    ref.listen<String>(
+      activeAccountKeyProvider,
+      (previous, next) {
+        if (previous == null || previous == next) return;
+        unawaited(
+          ref
+              .read(scoreboardSyncServiceProvider)
+              .clearCachedSquadStateAndCancelStreams(),
+        );
+        _router.go('/');
+        unawaited(ref.read(reminderSyncCoordinatorProvider).start());
+        unawaited(ref.read(focusControllerProvider.future));
+        ref.invalidate(todayGoalProvider);
+        ref.invalidate(todayFocusSecondsProvider);
+        ref.invalidate(todayRemindersProvider);
+        ref.invalidate(scoreboardDashboardProvider);
+        ref.invalidate(localDatabaseStatsProvider);
       },
     );
 

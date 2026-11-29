@@ -239,8 +239,9 @@ void main() {
           startDate: '2026-11-26',
         ),
       );
-      final occs = await taskRepo.getOccurrenceHistory(habitId);
-      await taskRepo.completeOccurrence(occs.first.id);
+      final habitItem = (await taskRepo.getAllTaskItems())
+          .firstWhere((t) => t.taskId == habitId);
+      await taskRepo.completeOccurrence(habitItem.occurrenceId!);
 
       final s1 = await focusRepo.startSession(
         taskId: oneOffId,

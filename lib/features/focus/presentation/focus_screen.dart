@@ -68,7 +68,29 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final focusAsync = ref.watch(focusControllerProvider);
+    // Exclude 1-second elapsedSeconds ticks from outer build so only the
+    // dedicated _FocusRingPainter Consumer repaints each second.
+    final focusAsync = ref.watch(
+      focusControllerProvider.select((async) {
+        return async.whenData(
+          (s) => (
+            activeSessionId: s.activeSessionId,
+            status: s.status,
+            mode: s.mode,
+            phase: s.phase,
+            selectedTaskId: s.selectedTaskId,
+            selectedTaskTitle: s.selectedTaskTitle,
+            interruptedByReboot: s.interruptedByReboot,
+            completedPrompt: s.completedPrompt,
+            pomodoroSettings: s.pomodoroSettings,
+            todayFocusedSeconds: s.todayFocusedSeconds,
+            targetDurationSeconds: s.targetDurationSeconds,
+            hasActiveSession: s.hasActiveSession,
+          ),
+        );
+      }),
+    );
+    final liveFullState = ref.read(focusControllerProvider).value;
     final colors = context.flowColors;
     final textTheme = Theme.of(context).textTheme;
 
@@ -111,7 +133,8 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
               ),
             ),
           ),
-          data: (uiState) {
+          data: (slice) {
+            final uiState = liveFullState!;
             final isSmallWidth = MediaQuery.sizeOf(context).width < 360;
             final dialSize = isSmallWidth ? 204.0 : 244.0;
             final isBreak = uiState.phase == FocusPhase.breakPhase;
@@ -172,59 +195,75 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
                   onTap: () => _showTaskPickerSheet(context, uiState.selectedTaskId),
                 ),
                 const SizedBox(height: AppSpacing.xxl),
-                Center(
-                  child: SizedBox(
-                    width: dialSize,
-                    height: dialSize,
-                    child: CustomPaint(
-                      painter: _FocusRingPainter(
-                        progress: uiState.ringProgress,
-                        trackColor: colors.surfaceSubtle,
-                        progressColor: ringColor,
-                        strokeWidth: isSmallWidth ? 9 : 11,
-                      ),
-                      child: Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _phaseSubtitle(uiState),
-                              style: textTheme.labelSmall?.copyWith(
-                                letterSpacing: 1.1,
-                                fontWeight: FontWeight.w600,
-                                color: isBreak
-                                    ? colors.success
-                                    : (uiState.isRunning
-                                        ? colors.accent
-                                        : colors.textSecondary),
-                              ),
+                RepaintBoundary(
+                  child: Center(
+                    child: SizedBox(
+                      width: dialSize,
+                      height: dialSize,
+                      child: Consumer(
+                        builder: (context, ref, _) {
+                          // Only rebuild the dial & digits when elapsedSeconds
+                          // or active state actually changes.
+                          ref.watch(
+                            focusControllerProvider.select(
+                              (async) => async.value?.elapsedSeconds,
                             ),
-                            const SizedBox(height: AppSpacing.xs),
-                            Text(
-                              _formatTimerDigits(
-                                uiState.displaySeconds,
-                                showHours: uiState.displaySeconds >= 3600,
-                              ),
-                              style: (isSmallWidth
-                                      ? textTheme.headlineLarge
-                                      : textTheme.displayLarge)
-                                  ?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                fontFeatures: const <FontFeature>[
-                                  FontFeature.tabularFigures(),
+                          );
+                          final liveState =
+                              ref.read(focusControllerProvider).value ?? uiState;
+                          return CustomPaint(
+                            painter: _FocusRingPainter(
+                              progress: liveState.ringProgress,
+                              trackColor: colors.surfaceSubtle,
+                              progressColor: ringColor,
+                              strokeWidth: isSmallWidth ? 9 : 11,
+                            ),
+                            child: Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _phaseSubtitle(liveState),
+                                    style: textTheme.labelSmall?.copyWith(
+                                      letterSpacing: 1.1,
+                                      fontWeight: FontWeight.w600,
+                                      color: isBreak
+                                          ? colors.success
+                                          : (liveState.isRunning
+                                              ? colors.accent
+                                              : colors.textSecondary),
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpacing.xs),
+                                  Text(
+                                    _formatTimerDigits(
+                                      liveState.displaySeconds,
+                                      showHours:
+                                          liveState.displaySeconds >= 3600,
+                                    ),
+                                    style: (isSmallWidth
+                                            ? textTheme.headlineLarge
+                                            : textTheme.displayLarge)
+                                        ?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: const <FontFeature>[
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                  if (liveState.targetDurationSeconds != null &&
+                                      liveState.hasActiveSession) ...[
+                                    const SizedBox(height: AppSpacing.xs),
+                                    Text(
+                                      'Elapsed ${FormatUtils.formatDurationSummary(liveState.elapsedSeconds)}',
+                                      style: textTheme.bodySmall,
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
-                            if (uiState.targetDurationSeconds != null &&
-                                uiState.hasActiveSession) ...[
-                              const SizedBox(height: AppSpacing.xs),
-                              Text(
-                                'Elapsed ${FormatUtils.formatDurationSummary(uiState.elapsedSeconds)}',
-                                style: textTheme.bodySmall,
-                              ),
-                            ],
-                          ],
-                        ),
+                          );
+                        },
                       ),
                     ),
                   ),

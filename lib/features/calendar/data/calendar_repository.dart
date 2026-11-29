@@ -13,6 +13,16 @@ class CalendarRepository {
     return _taskRepository.watchAllTaskItems();
   }
 
+  Stream<List<TaskItem>> watchCalendarItemsForRange({
+    required String rangeStartDate,
+    required String rangeEndDate,
+  }) {
+    return _taskRepository.watchTaskItemsInRange(
+      rangeStartDate: rangeStartDate,
+      rangeEndDate: rangeEndDate,
+    );
+  }
+
   Future<void> ensureRangeExpanded({
     required String startDateKey,
     required String endDateKey,
